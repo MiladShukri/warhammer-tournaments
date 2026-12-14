@@ -112,7 +112,7 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
       const kind = raw.startsWith('error:') ? 'error' : 'ok';
       flash = { kind, text: raw.slice(raw.indexOf(':') + 1) };
     }
-    const ctx = { siteName: config.siteName, isAdmin: c.get('isAdmin'), flash };
+    const ctx = { siteName: config.siteName, assetVersion: config.assetVersion, isAdmin: c.get('isAdmin'), flash };
     return c.html(layout(ctx, title, body).value, status);
   };
 

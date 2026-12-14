@@ -23,6 +23,7 @@ const config: Config = {
   sessionSecret: 'test-secret',
   production: false,
   trustProxy: false,
+  assetVersion: 'v123',
 };
 
 const ORIGIN = 'http://localhost';
@@ -112,6 +113,18 @@ test('static files are served from the public folder', async () => {
   const response = await get('/static/styles.css');
   assert.equal(response.status, 200);
   assert.match(response.headers.get('content-type') ?? '', /text\/css/);
+});
+
+test('pages never pair with a stylesheet or script cached from an older release', async () => {
+  // Each release gives the files a new address...
+  const home = await (await get('/')).text();
+  for (const file of ['styles.css', 'app.js', 'draw.js']) {
+    assert.ok(home.includes(`/static/${file}?v=v123"`), file);
+    // ...and the local server tells browsers to check before reusing a copy.
+    const response = await get(`/static/${file}?v=v123`);
+    assert.equal(response.status, 200, file);
+    assert.equal(response.headers.get('cache-control'), 'no-cache', file);
+  }
 });
 
 test('the organiser area needs a login', async () => {

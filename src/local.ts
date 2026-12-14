@@ -12,7 +12,12 @@ const PUBLIC_DIR = resolve(import.meta.dirname, '..', 'public');
  */
 export function localExtras(): HostExtras {
   return {
-    staticFiles: serveStatic({ root: relative(process.cwd(), PUBLIC_DIR) || '.' }),
+    staticFiles: serveStatic({
+      root: relative(process.cwd(), PUBLIC_DIR) || '.',
+      // Without this a browser guesses how long to keep each file, and can go
+      // on using an old stylesheet for hours after the files change.
+      onFound: (_path, c) => c.header('Cache-Control', 'no-cache'),
+    }),
     clientAddress: (c) => getConnInfo(c).remote.address,
   };
 }

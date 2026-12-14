@@ -13,6 +13,11 @@ export interface Config {
   sessionSecret: string;
   production: boolean;
   trustProxy: boolean;
+  /**
+   * Changes with every release. Added to the stylesheet and script addresses
+   * so a browser never pairs a new page with files it cached from an old one.
+   */
+  assetVersion: string;
 }
 
 /**
@@ -62,5 +67,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     production,
     // Vercel always sets X-Forwarded-For itself, so it can be trusted there.
     trustProxy: env.TRUST_PROXY === '1' || env.TRUST_PROXY === 'true' || Boolean(env.VERCEL),
+    // Vercel names each release; anywhere else, each start of the server counts as one.
+    assetVersion:
+      (env.VERCEL_GIT_COMMIT_SHA || env.VERCEL_DEPLOYMENT_ID || '').replace(/[^A-Za-z0-9_]/g, '').slice(0, 12) ||
+      Date.now().toString(36),
   };
 }

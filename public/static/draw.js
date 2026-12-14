@@ -621,11 +621,21 @@
       requestAnimationFrame(frame);
     }
 
+    // The stylesheet decides how big the bowl appears; this only matches the
+    // drawing's sharpness to it. The cap matters: if the stylesheet is missing,
+    // the canvas appears at its own pixel size, and sizing it from that would
+    // grow it without end.
+    canvas.style.maxWidth = '24rem'; // the stylesheet says the same; this holds without it
+    canvas.style.height = 'auto';
+    let fitted = 0;
     function fit() {
-      const width = canvas.clientWidth || W;
+      const width = Math.min(canvas.clientWidth || W, 480);
       const density = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(width * density);
-      canvas.height = Math.round((width * density * H) / W);
+      const pixels = Math.round(width * density);
+      if (pixels === fitted) return;
+      fitted = pixels;
+      canvas.width = pixels;
+      canvas.height = Math.round((pixels * H) / W);
       draw(performance.now());
     }
     new ResizeObserver(fit).observe(canvas);
