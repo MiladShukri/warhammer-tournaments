@@ -12,17 +12,25 @@ interface Seat {
   hadBye: boolean;
 }
 
+/** `swiss` pairs on the standings; `random` draws every round from a hat. */
+export type PairingMode = 'swiss' | 'random';
+
 /** Upper bound on search steps before we stop insisting on no rematches. */
 const SEARCH_BUDGET = 200_000;
 
 /**
- * Swiss pairing for the next round.
+ * Pairs the next round.
  *
- * The first round is random. After that players are ordered by the current
- * standings and each is paired with the nearest-ranked opponent they have not
- * already played. With an odd field the bye goes to the lowest-ranked player
- * who has not had one. Rematches and repeat byes only happen when there is no
- * way to avoid them.
+ * In `swiss` mode the first round is random; after that players are ordered
+ * by the current standings and each is paired with the nearest-ranked
+ * opponent they have not already played, and with an odd field the bye goes
+ * to the lowest-ranked player who has not had one.
+ *
+ * In `random` mode every round is drawn at random, records ignored, and the
+ * bye goes to a random player who has not had one.
+ *
+ * In both modes rematches and repeat byes only happen when there is no way
+ * to avoid them.
  *
  * @param activeIds players to pair (dropped players left out)
  * @param history every game from earlier rounds
@@ -33,6 +41,7 @@ export function pairRound(
   activeIds: number[],
   history: Game[],
   rng: () => number = Math.random,
+  mode: PairingMode = 'swiss',
 ): Pairing[] {
   if (activeIds.length === 0) return [];
 
@@ -43,17 +52,14 @@ export function pairRound(
     if (game.p2 !== null) everyone.add(game.p2);
   }
 
-  let ordered: Seat[];
-  if (history.length === 0) {
-    ordered = shuffle(activeIds, rng).map((id) => ({ id, opponents: new Set(), hadBye: false }));
-  } else {
-    ordered = computeStandings([...everyone], history)
-      .filter((row) => active.has(row.playerId))
-      .map((row) => ({ id: row.playerId, opponents: new Set(row.opponents), hadBye: row.hadBye }));
-  }
+  const ranked: Seat[] = computeStandings([...everyone], history)
+    .filter((row) => active.has(row.playerId))
+    .map((row) => ({ id: row.playerId, opponents: new Set(row.opponents), hadBye: row.hadBye }));
+  const ordered = mode === 'random' || history.length === 0 ? shuffle(ranked, rng) : ranked;
 
-  // Bye candidates, most deserving first: bottom of the standings upward,
-  // players who have already had a bye only after everyone else.
+  // Bye candidates, most deserving first: bottom of the order upward (so a
+  // random one when the order is shuffled), players who have already had a
+  // bye only after everyone else.
   const byeOrder: (Seat | null)[] =
     ordered.length % 2 === 1
       ? [...ordered].reverse().sort((a, b) => Number(a.hadBye) - Number(b.hadBye))

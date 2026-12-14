@@ -19,7 +19,7 @@ Supports **Warhammer 40,000**, **Age of Sigmar** and **Warcry**.
 
 - Create events and keep them as drafts until you publish
 - Open and close registration, add late players, mark check-in and payment
-- One-click Swiss pairing for each round, with byes for odd numbers
+- One-click pairing for each round, Swiss or a random draw, with byes for odd numbers
 - Enter victory points per game; wins, draws, losses and tiebreakers are worked out for you
 - Hide army lists until you choose to publish them
 - Drop players mid-event and download the player list as CSV
@@ -73,11 +73,18 @@ round can be deleted and paired again.
 
 ## Pairing and scoring rules
 
-- **Round 1** is random.
-- **Later rounds** are Swiss: players are ordered by the standings and each is
-  paired with the nearest-ranked opponent they have not played yet.
-- **Byes** go to the lowest-ranked player who has not had one. A bye is a win
-  worth the number of victory points set on the event.
+Each event uses one of two pairing methods, chosen on the event form:
+
+- **Swiss** (the default): round 1 is random. In later rounds players are
+  ordered by the standings and each is paired with the nearest-ranked opponent
+  they have not played yet. The bye goes to the lowest-ranked player who has
+  not had one.
+- **Random draw every round**: records are ignored and every round is drawn
+  at random. The bye goes to a random player who has not had one.
+
+In both:
+
+- A **bye** is a win worth the number of victory points set on the event.
 - **Rematches and repeat byes** only happen when there is no other way to pair
   the round.
 - **Standings** are ranked on match points (3 for a win, 1 for a draw), then
@@ -85,7 +92,9 @@ round can be deleted and paired again.
   match points), then victory point difference.
 - The higher score wins the game; equal scores are a draw.
 
-For an 8-player event, 3 rounds leaves exactly one unbeaten player.
+For an 8-player Swiss event, 3 rounds leaves at most one unbeaten player. With
+a random draw several players can finish unbeaten, so expect tiebreakers to
+decide the winner.
 
 ## Deploying
 

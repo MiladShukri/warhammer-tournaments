@@ -58,6 +58,7 @@ const EVENT = {
   location: 'Town Hall',
   capacity: '',
   bye_vp: '0',
+  pairing_mode: 'swiss',
   description: 'Three rounds.',
 };
 
@@ -280,6 +281,15 @@ test('a full event: pair rounds, enter results, read the standings', async () =>
   assert.equal((await post(`/admin/events/${id}/delete`, {}, session)).status, 303);
   assert.equal(getEventBySlug(db, 'winter-muster'), undefined);
   assert.equal(listPlayers(db, id).length, 0);
+});
+
+test('an event can be set to a random draw every round', async () => {
+  const session = await login();
+  const id = await createEvent(session, { pairing_mode: 'random' });
+  assert.equal(getEventBySlug(db, 'winter-muster')!.pairing_mode, 'random');
+  await publish(session, id, ['published']);
+  assert.match(await (await get('/events/winter-muster')).text(), /random draw each round/);
+  assert.equal((await post('/admin/events', { ...EVENT, pairing_mode: 'knockout' }, session)).status, 422);
 });
 
 test('unknown pages return a 404 page', async () => {

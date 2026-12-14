@@ -155,7 +155,7 @@ export function eventOverviewPage(state: EventState, isAdmin: boolean): SafeHtml
           ${event.points_limit
             ? html`<div><dt>Army size</dt><dd>${formatNumber(event.points_limit)} points</dd></div>`
             : ''}
-          <div><dt>Rounds</dt><dd>${event.rounds_planned}</dd></div>
+          <div><dt>Rounds</dt><dd>${event.rounds_planned}, ${event.pairing_mode === 'random' ? 'random draw each round' : 'Swiss pairings'}</dd></div>
           <div><dt>Players</dt><dd>${placesLine(state)}</dd></div>
         </dl>
         ${cta}

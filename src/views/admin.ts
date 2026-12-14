@@ -60,7 +60,8 @@ export type EventFormValues = Record<
   | 'description'
   | 'rounds_planned'
   | 'capacity'
-  | 'bye_vp',
+  | 'bye_vp'
+  | 'pairing_mode',
   string
 >;
 
@@ -100,6 +101,19 @@ export function eventFormPage(
           error: errors.rounds_planned,
         })}
       </div>
+      ${selectField(
+        'Pairings',
+        'pairing_mode',
+        values.pairing_mode,
+        [
+          { value: 'swiss', label: 'Swiss: random first round, then by record' },
+          { value: 'random', label: 'Random draw every round' },
+        ],
+        {
+          hint: 'Either way, nobody plays the same opponent twice unless it cannot be avoided.',
+          error: errors.pairing_mode,
+        },
+      )}
       <div class="field-row">
         ${inputField('Start date', 'start_date', values.start_date, {
           type: 'date',
@@ -232,7 +246,7 @@ function roundsSection(state: EventState): SafeHtml {
       ? html`<p class="muted">${blocker}</p>`
       : html`<form method="post" action="/admin/events/${event.id}/rounds">
           <button class="button button--primary" type="submit">Pair round ${next}</button>
-          ${next === 1 ? html`<span class="muted small">Public registration closes when round 1 is paired.</span>` : ''}
+          <span class="muted small">${event.pairing_mode === 'random' ? 'Random draw.' : next === 1 ? 'Random draw for the first round.' : 'Swiss pairing on the current standings.'}${next === 1 ? ' Public registration closes when round 1 is paired.' : ''}</span>
         </form>`}
   </section>`;
 }

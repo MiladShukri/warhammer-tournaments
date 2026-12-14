@@ -1,5 +1,5 @@
 import type { Db } from './db.ts';
-import type { Pairing } from './domain/pairing.ts';
+import type { Pairing, PairingMode } from './domain/pairing.ts';
 
 export interface EventRow {
   id: number;
@@ -14,6 +14,7 @@ export interface EventRow {
   rounds_planned: number;
   capacity: number | null;
   bye_vp: number;
+  pairing_mode: PairingMode;
   published: number;
   registration_open: number;
   lists_public: number;
@@ -66,6 +67,7 @@ export interface EventInput {
   rounds_planned: number;
   capacity: number | null;
   bye_vp: number;
+  pairing_mode: PairingMode;
 }
 
 export interface PlayerInput {
@@ -121,10 +123,10 @@ export function createEvent(db: Db, input: EventInput): EventRow {
     .prepare(
       `INSERT INTO events
          (slug, name, game_system, points_limit, start_date, end_date, location,
-          description, rounds_planned, capacity, bye_vp)
+          description, rounds_planned, capacity, bye_vp, pairing_mode)
        VALUES
          (@slug, @name, @game_system, @points_limit, @start_date, @end_date, @location,
-          @description, @rounds_planned, @capacity, @bye_vp)`,
+          @description, @rounds_planned, @capacity, @bye_vp, @pairing_mode)`,
     )
     .run({ ...input, slug: uniqueSlug(db, input.name) });
   return getEvent(db, Number(result.lastInsertRowid))!;
@@ -137,7 +139,7 @@ export function updateEvent(db: Db, id: number, input: EventInput): void {
        name = @name, game_system = @game_system, points_limit = @points_limit,
        start_date = @start_date, end_date = @end_date, location = @location,
        description = @description, rounds_planned = @rounds_planned,
-       capacity = @capacity, bye_vp = @bye_vp
+       capacity = @capacity, bye_vp = @bye_vp, pairing_mode = @pairing_mode
      WHERE id = @id`,
   ).run({ ...input, id });
 }

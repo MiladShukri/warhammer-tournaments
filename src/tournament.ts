@@ -73,7 +73,7 @@ export function startNextRound(db: Db, state: EventState, rng?: () => number): S
   const active = state.players
     .filter((player) => player.status === 'registered')
     .map((player) => player.id);
-  const pairings = pairRound(active, state.matches.map(toGame), rng);
+  const pairings = pairRound(active, state.matches.map(toGame), rng, state.event.pairing_mode);
 
   db.transaction(() => {
     createRound(db, state.event.id, number, pairings, state.event.bye_vp);

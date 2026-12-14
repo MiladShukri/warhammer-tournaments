@@ -94,6 +94,39 @@ for (const [players, rounds] of [[16, 5], [9, 5], [8, 3], [33, 6]] as const) {
   });
 }
 
+test('a random draw ignores the standings but still avoids rematches and repeat byes', () => {
+  let topTwoMet = 0;
+  for (let seed = 1; seed <= 50; seed++) {
+    const rng = seeded(seed);
+    const history: Game[] = [];
+    const met = new Set<string>();
+    const byes = new Set<number>();
+    for (let round = 1; round <= 3; round++) {
+      const pairings = pairRound(ids(9), history, rng, 'random');
+      for (const { p1, p2 } of pairings) {
+        if (p2 === null) {
+          assert.ok(!byes.has(p1), `seed ${seed}: repeat bye`);
+          byes.add(p1);
+        } else {
+          assert.ok(!met.has(key(p1, p2)), `seed ${seed}: rematch`);
+          met.add(key(p1, p2));
+        }
+      }
+      history.push(...play(pairings, rng));
+    }
+    // Swiss would always put two unbeaten winners together in round two.
+    const winners: Game[] = [
+      { p1: 1, p2: 3, p1Vp: 90, p2Vp: 10 },
+      { p1: 2, p2: 4, p1Vp: 80, p2Vp: 20 },
+      { p1: 5, p2: 7, p1Vp: 70, p2Vp: 30 },
+      { p1: 6, p2: 8, p1Vp: 60, p2Vp: 40 },
+    ];
+    const drawn = pairRound(ids(8), winners, seeded(seed), 'random');
+    if (drawn.some(({ p1, p2 }) => key(p1, p2!) === '1-2')) topTwoMet += 1;
+  }
+  assert.ok(topTwoMet < 25, `top two met in ${topTwoMet} of 50 random draws`);
+});
+
 test('a full round robin is found even when only one pairing avoids rematches', () => {
   // After two rounds of four players exactly one fresh pairing is left.
   const history: Game[] = [

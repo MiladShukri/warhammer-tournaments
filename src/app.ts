@@ -317,6 +317,7 @@ export function createApp(db: Db, config: Config): Hono<Env> {
       rounds_planned: '3',
       capacity: '',
       bye_vp: '0',
+      pairing_mode: 'swiss',
     };
     return page(c, 'New event', eventFormPage(null, values, {}));
   });
@@ -349,6 +350,7 @@ export function createApp(db: Db, config: Config): Hono<Env> {
       rounds_planned: String(event.rounds_planned),
       capacity: event.capacity === null ? '' : String(event.capacity),
       bye_vp: String(event.bye_vp),
+      pairing_mode: event.pairing_mode,
     };
     return page(c, `Edit · ${event.name}`, eventFormPage(event, values, {}));
   });
@@ -603,6 +605,7 @@ function validateEvent(form: Form): { input: EventInput | null; values: EventFor
     rounds_planned: form.rounds_planned ?? '',
     capacity: form.capacity ?? '',
     bye_vp: form.bye_vp ?? '',
+    pairing_mode: form.pairing_mode ?? '',
   };
   const errors: FormErrors = {};
 
@@ -632,7 +635,12 @@ function validateEvent(form: Form): { input: EventInput | null; values: EventFor
   const byeVp = parseInteger(values.bye_vp, 0, MAX_SCORE);
   if (byeVp === null) errors.bye_vp = `Enter a number from 0 to ${MAX_SCORE}.`;
 
-  if (Object.keys(errors).length > 0) return { input: null, values, errors };
+  const pairingMode = values.pairing_mode;
+  if (pairingMode !== 'swiss' && pairingMode !== 'random') errors.pairing_mode = 'Choose how rounds are paired.';
+
+  if (Object.keys(errors).length > 0 || (pairingMode !== 'swiss' && pairingMode !== 'random')) {
+    return { input: null, values, errors };
+  }
   return {
     input: {
       name: values.name,
@@ -645,6 +653,7 @@ function validateEvent(form: Form): { input: EventInput | null; values: EventFor
       rounds_planned: rounds!,
       capacity,
       bye_vp: byeVp!,
+      pairing_mode: pairingMode,
     },
     values,
     errors,

@@ -54,6 +54,7 @@ if (getEventBySlug(db, 'winter-muster-gt')) {
     rounds_planned: 3,
     capacity: 12,
     bye_vp: 0,
+    pairing_mode: 'swiss',
   });
   setEventFlag(db, upcoming.id, 'published', true);
   setEventFlag(db, upcoming.id, 'registration_open', true);
@@ -80,6 +81,7 @@ if (getEventBySlug(db, 'winter-muster-gt')) {
     rounds_planned: 4,
     capacity: 16,
     bye_vp: 0,
+    pairing_mode: 'swiss',
   });
   setEventFlag(db, running.id, 'published', true);
   setEventFlag(db, running.id, 'lists_public', true);

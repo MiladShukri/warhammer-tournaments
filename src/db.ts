@@ -65,6 +65,10 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX matches_round ON matches(round_id);
   `,
+  `
+  ALTER TABLE events ADD COLUMN pairing_mode TEXT NOT NULL DEFAULT 'swiss'
+    CHECK (pairing_mode IN ('swiss', 'random'));
+  `,
 ];
 
 /** Opens (creating if needed) the database and brings its schema up to date. */
