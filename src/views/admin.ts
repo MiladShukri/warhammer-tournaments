@@ -217,7 +217,13 @@ function roundsSection(state: EventState): SafeHtml {
           <span class="badge${pending === 0 ? ' badge--ok' : ''}">${
             pending === 0 ? 'All results in' : `${pending} to report`
           }</span>
+          ${round.draw_revealed !== null
+            ? html`<span class="badge badge--live">Live draw: ${round.draw_revealed} of ${roundMatches.length} revealed</span>`
+            : ''}
         </summary>
+        ${round.draw_revealed !== null
+          ? html`<p class="round__note">Players can only see the matches you have revealed so far. <a href="/admin/events/${event.id}/draw">Continue the live draw</a>, or enter a result to show them all.</p>`
+          : ''}
         <form method="post" action="/admin/events/${event.id}/rounds/${round.number}/results">
           <div class="table-scroll"><table class="pairings">
             <thead><tr>
@@ -244,8 +250,9 @@ function roundsSection(state: EventState): SafeHtml {
     })}
     ${blocker
       ? html`<p class="muted">${blocker}</p>`
-      : html`<form method="post" action="/admin/events/${event.id}/rounds">
+      : html`<form class="actions" method="post" action="/admin/events/${event.id}/rounds">
           <button class="button button--primary" type="submit">Pair round ${next}</button>
+          <a class="button" href="/admin/events/${event.id}/draw">Run a live draw instead</a>
           <span class="muted small">${event.pairing_mode === 'random' ? 'Random draw.' : next === 1 ? 'Random draw for the first round.' : 'Swiss pairing on the current standings.'}${next === 1 ? ' Public registration closes when round 1 is paired.' : ''}</span>
         </form>`}
   </section>`;

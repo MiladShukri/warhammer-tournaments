@@ -16,6 +16,7 @@ it needs no database setup at all.
 - Event pages with date, location, army size and description
 - Online registration with faction, club and army list, and a waiting list once the event is full
 - A private link to update their own details and army list until the event's start day
+- A live draw page that shows each match as it is drawn and tells a player who they are facing
 - Pairings for every round, with table numbers and scores
 - Live standings and a page per player showing their games and list
 
@@ -24,6 +25,7 @@ it needs no database setup at all.
 - Create events and keep them as drafts until you publish
 - Open and close registration, add late players, mark check-in and payment
 - One-click pairing for each round, Swiss or a random draw, with byes for odd numbers
+- Or run the draw live: names tumble in a bowl and you reveal one match at a time
 - Enter victory points per game; wins, draws, losses and tiebreakers are worked out for you
 - Hide army lists until you choose to publish them
 - Drop players mid-event and download the player list as CSV
@@ -157,6 +159,31 @@ that only the organiser can make changes.
 If a player loses their link, or you added them yourself, open the player in
 the organiser area and press **Create a new edit link**, then send it to them.
 The link is shown once and replaces any earlier one.
+
+### Running the draw live
+
+Instead of pressing **Pair round 1**, press **Run a live draw instead**.
+
+1. The draw page shows a bowl with a ball for every registered player. Send
+   players the link shown on that page, or put it up on a big screen.
+2. Press **Start the round 1 draw**. The round is drawn there and then and
+   stored, and public registration closes, but nobody sees any of it yet.
+3. Press **Draw table 1**, **Draw table 2** and so on. Each press tumbles the
+   bowl and lifts out two names. With an odd number of players the bye is
+   revealed last.
+
+Players following along see every match a couple of seconds after you reveal
+it. If they choose their name under **Find my match**, the page tells them who
+they play and on which table as soon as they are drawn. Their private entry
+page says the same.
+
+Until a match is revealed it appears nowhere on the public site: not on the
+pairings, standings or player pages. **Reveal all the rest** shows everything
+at once, and so does entering the first result. To start over, delete the
+round on the event page and run the draw again.
+
+The live draw works for later rounds too, and uses the same pairing rules as
+the ordinary button.
 
 ## Pairing and scoring rules
 

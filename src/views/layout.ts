@@ -18,6 +18,7 @@ export function layout(ctx: PageContext, title: string, body: HtmlValue): SafeHt
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/app.js" defer></script>
+  <script src="/static/draw.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>

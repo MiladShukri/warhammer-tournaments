@@ -54,6 +54,8 @@ a:hover { color: var(--text); }
 .skip-link { position: absolute; left: -999px; top: 0; background: var(--accent); color: var(--on-accent); padding: 0.5rem 1rem; z-index: 10; }
 .skip-link:focus { left: 0; }
 
+[hidden] { display: none !important; }
+
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 .muted { color: var(--muted); }
@@ -244,3 +246,81 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 .round .table-scroll { background: var(--bg); }
 
 .danger-zone { margin-top: 3rem; padding-top: 0.5rem; border-top: 1px solid var(--border); }
+
+/* ------------------------------------------------------------- live draw */
+
+.button--big { padding: 0.8rem 1.75rem; font-size: 1.15rem; }
+.round__note { margin: 0; padding: 0 1rem 0.9rem; color: var(--muted); }
+.your-match { margin-bottom: 1.5rem; max-width: 46rem; border-color: var(--accent); }
+.your-match h2 { margin-top: 0; }
+
+.draw__head { padding-block: 0.5rem 0.25rem; text-align: center; }
+.draw__status { margin: 0 0 1rem; color: var(--muted); font-size: 1.1rem; }
+.draw__who { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.5rem 0.75rem; margin-bottom: 1rem; }
+.draw__who label { font-weight: 600; }
+.draw__who select { width: auto; max-width: 100%; }
+.draw__mine { max-width: 40rem; margin: 0 auto 1.25rem; padding: 1rem 1.25rem; border: 2px solid var(--accent); border-radius: var(--radius); background: #2a2110; font-family: var(--serif); font-size: 1.25rem; text-align: center; }
+.draw__mine.is-new { animation: draw-pop 0.6s ease-out; }
+.draw__controls { display: grid; justify-items: center; gap: 0.75rem; margin-bottom: 2rem; text-align: center; }
+.draw__controls form { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 0.75rem 1rem; margin: 0; }
+.draw__controls form p { flex-basis: 100%; max-width: 34rem; margin: 0 auto; }
+.draw__controls p { margin: 0; }
+.draw__share { margin-top: 2.5rem; max-width: 46rem; }
+.draw__share h2 { margin-top: 0; font-size: 1.2rem; }
+.draw__share input { font-family: var(--mono); font-size: 0.875rem; }
+
+/* The stage: two names spin, then lock in either side of the VS. */
+.duel { margin-block: 0.5rem 1.5rem; padding: clamp(1.25rem, 4vw, 2.5rem) clamp(0.75rem, 3vw, 2rem); border: 1px solid var(--border); border-radius: 12px; background: radial-gradient(ellipse at 50% 0%, #3a2d12 0%, var(--surface) 65%); text-align: center; }
+.duel__table { margin: 0 0 1rem; color: var(--accent-strong); font-size: 0.85rem; font-weight: 700; letter-spacing: 0.18em; text-transform: uppercase; }
+.duel__sides { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.75rem clamp(0.75rem, 3vw, 2rem); }
+.duel__side { display: grid; align-content: center; gap: 0.25rem; min-height: 6.5rem; padding: 1rem 0.75rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.duel__name { font-family: var(--serif); font-size: clamp(1.4rem, 4.5vw, 2.4rem); font-weight: 600; line-height: 1.15; overflow-wrap: anywhere; }
+.duel__faction { min-height: 1.5em; color: var(--muted); }
+.duel__vs { color: var(--accent); font-family: var(--serif); font-size: clamp(1.3rem, 4vw, 2rem); font-weight: 700; }
+.duel__side.is-empty .duel__name { color: var(--border); }
+.duel__side.is-rolling { border-style: dashed; }
+.duel__side.is-rolling .duel__name { color: var(--muted); }
+.duel__side.is-locked { border-color: var(--accent); animation: duel-lock 0.6s ease-out; }
+.duel.is-set .duel__vs { animation: duel-vs 0.7s ease-out; }
+.duel.is-mine { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+@media (max-width: 34rem) {
+  .duel__sides { grid-template-columns: minmax(0, 1fr); }
+  .duel__side { min-height: 5rem; }
+}
+
+.draw__columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.5rem 2rem; }
+@media (min-width: 48rem) { .draw__columns { grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); } }
+.draw__columns h2 { margin-top: 0; font-size: 1.2rem; }
+.pot { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.pot:empty { margin: 0; }
+.chip { padding: 0.3rem 0.85rem; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); }
+.chip.is-me { border-color: var(--accent); color: var(--accent-strong); font-weight: 600; }
+.draw-matches { display: grid; gap: 0.6rem; margin: 0 0 1rem; padding: 0; list-style: none; }
+.draw-matches:empty { margin: 0; }
+.draw-match { display: grid; grid-template-columns: 4.25rem minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 0.25rem 0.75rem; padding: 0.7rem 0.9rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
+.draw-match--bye { grid-template-columns: 4.25rem minmax(0, 1fr) auto; }
+.draw-match__table { color: var(--accent-strong); font-size: 0.78rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
+.draw-match__seat { display: grid; overflow-wrap: anywhere; }
+.draw-match__seat .muted { font-size: 0.85rem; }
+.draw-match__vs { color: var(--muted); }
+.draw-match.is-new { animation: draw-pop 0.5s ease-out; }
+.draw-match.is-me { border-color: var(--accent); background: #2a2110; }
+
+@keyframes duel-lock {
+  from { transform: scale(1.1); box-shadow: 0 0 0 0 rgba(231, 194, 87, 0.7); }
+  to { transform: scale(1); box-shadow: 0 0 0 1.5rem rgba(231, 194, 87, 0); }
+}
+@keyframes duel-vs {
+  from { transform: scale(2.4) rotate(-10deg); color: #fff; }
+  to { transform: none; }
+}
+@keyframes draw-pop {
+  from { transform: translateY(-0.5rem) scale(0.96); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .duel__side.is-locked, .duel.is-set .duel__vs, .draw-match.is-new, .draw__mine.is-new { animation: none; }
+}
+
+/* The bowl the names come out of. Drawn by draw.js; tap it to give it a shake. */
+.bowl { display: block; width: min(100%, 24rem); aspect-ratio: 400 / 440; height: auto; margin: 0 auto 1rem; cursor: pointer; touch-action: manipulation; }

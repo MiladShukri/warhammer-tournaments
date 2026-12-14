@@ -537,3 +537,156 @@ test('database connections are encrypted unless the server is on this machine', 
   assert.equal(postgresOptions('postgres://u:p@localhost:5432/db', '').ssl, false);
   assert.equal(postgresOptions('postgres://u:p@db.example.com/db?sslmode=disable', '').ssl, false);
 });
+
+// ---------------------------------------------------------------- live draw
+
+interface DrawJson {
+  round: number;
+  status: string;
+  total: number;
+  matches: { table: number | null; p1: { name: string }; p2: { name: string } | null }[];
+  pot: { name: string }[];
+}
+
+/** An event with these players registered, each with a private page. */
+async function eventWithPlayers(session: string, names: string[]): Promise<{ id: number; entries: string[] }> {
+  const id = await createEvent(session, { bye_vp: '50' });
+  await publish(session, id);
+  const entries: string[] = [];
+  for (const name of names) entries.push(await register({ name }));
+  return { id, entries };
+}
+
+const drawJson = async (): Promise<DrawJson> =>
+  (await (await get('/events/winter-muster/draw.json')).json()) as DrawJson;
+
+const draw = (session: string, id: number, action: string) =>
+  post(`/admin/events/${id}/draw`, { action }, session);
+
+test('a live draw keeps every match hidden until the organiser reveals it', async () => {
+  const session = await login();
+  const names = ['Ada', 'Bo', 'Cy', 'Di', 'Ed'];
+  const { id, entries } = await eventWithPlayers(session, names);
+
+  // Before the draw: everyone is in the pot.
+  let view = await drawJson();
+  assert.deepEqual([view.status, view.round, view.matches.length], ['waiting', 1, 0]);
+  assert.deepEqual(view.pot.map((seat) => seat.name), names);
+  assert.match(await (await get('/events/winter-muster/draw')).text(), /The draw has not started yet/);
+  assert.match(await (await get(entries[0])).text(), /follow the round 1 draw live/);
+
+  // Starting it draws the round for real, but shows nobody anything.
+  assert.equal((await draw(session, id, 'start')).status, 303);
+  const state = await loadEventState(db, await event());
+  assert.equal(state.matches.length, 3, 'two games and a bye are stored');
+  assert.equal((await event()).registration_open, false);
+
+  view = await drawJson();
+  assert.deepEqual([view.status, view.total, view.matches.length, view.pot.length], ['live', 3, 0, 5]);
+  assert.deepEqual(view.pot.map((seat) => seat.name), names, 'the pot is in name order, not match order');
+  const pairings = await (await get('/events/winter-muster/pairings')).text();
+  assert.match(pairings, /draw is happening now/);
+  assert.doesNotMatch(pairings, /class="seat/, 'no pairing is listed yet');
+  const standings = await (await get('/events/winter-muster/standings')).text();
+  assert.doesNotMatch(standings, /1–0–0/, 'the hidden bye has not scored its win');
+  for (const entry of entries) {
+    assert.match(await (await get(entry)).text(), /you have not been drawn yet/);
+  }
+  for (const player of state.players) {
+    const body = await (await get(`/events/winter-muster/players/${player.id}`)).text();
+    assert.doesNotMatch(body, /<h3>Games<\/h3>/, `${player.name}'s page gives nothing away`);
+  }
+  assert.match(await (await get('/events/winter-muster')).text(), /Watch the round 1 draw live/);
+
+  // The organiser sees it all, and how far the reveal has got.
+  assert.match(await (await get(`/admin/events/${id}`, session)).text(), /Live draw: 0 of 3 revealed/);
+
+  // One match at a time. The script on the draw page asks for JSON.
+  const first = await app.request(`${ORIGIN}/admin/events/${id}/draw`, {
+    method: 'POST',
+    headers: { origin: ORIGIN, cookie: session, accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+    body: 'action=next',
+  });
+  assert.equal(first.status, 200);
+  const afterFirst = (await first.json()) as DrawJson;
+  assert.deepEqual([afterFirst.matches.length, afterFirst.pot.length], [1, 3]);
+  view = await drawJson();
+  assert.deepEqual(view.matches, afterFirst.matches);
+  assert.equal(view.matches[0].table, 1);
+
+  const drawn = [view.matches[0].p1.name, view.matches[0].p2!.name];
+  for (const [index, name] of names.entries()) {
+    const body = await (await get(entries[index])).text();
+    if (drawn.includes(name)) {
+      const opponent = drawn.find((other) => other !== name)!;
+      assert.match(body, new RegExp(`Round 1: you play ${opponent}`), name);
+    } else {
+      assert.match(body, /you have not been drawn yet/, name);
+    }
+  }
+
+  // The bye comes last, and only then counts in the standings.
+  await draw(session, id, 'next');
+  assert.equal((await drawJson()).status, 'live');
+  await draw(session, id, 'next');
+  view = await drawJson();
+  assert.deepEqual([view.status, view.matches.length, view.pot.length], ['done', 3, 0]);
+  assert.equal(view.matches[2].p2, null);
+  assert.equal(view.matches[2].table, null);
+  const byePlayer = names.indexOf(view.matches[2].p1.name);
+  assert.match(await (await get(entries[byePlayer])).text(), /Round 1: you have the bye/);
+  assert.doesNotMatch(await (await get('/events/winter-muster/pairings')).text(), /draw is happening now/);
+  assert.match(await (await get('/events/winter-muster/standings')).text(), /1–0–0/, 'the bye counts once revealed');
+
+  // Pressing again once it is over changes nothing.
+  await draw(session, id, 'next');
+  assert.equal((await drawJson()).matches.length, 3);
+});
+
+test('a live draw can be revealed all at once, and entering a result ends it', async () => {
+  const session = await login();
+  const { id } = await eventWithPlayers(session, ['Ada', 'Bo', 'Cy', 'Di']);
+
+  await draw(session, id, 'start');
+  await draw(session, id, 'all');
+  assert.deepEqual([(await drawJson()).status, (await drawJson()).matches.length], ['done', 2]);
+
+  // Start again, reveal nothing, then score a game: the rest stops being hidden.
+  await post(`/admin/events/${id}/rounds/1/delete`, {}, session);
+  assert.equal((await drawJson()).status, 'waiting');
+  await draw(session, id, 'start');
+  assert.equal((await drawJson()).matches.length, 0);
+  const [match] = (await loadEventState(db, await event())).matches;
+  // Saving the form with nothing filled in is not a result.
+  await post(`/admin/events/${id}/rounds/1/results`, {}, session);
+  assert.equal((await drawJson()).status, 'live');
+  await post(`/admin/events/${id}/rounds/1/results`, { [`m${match.id}_p1`]: '70', [`m${match.id}_p2`]: '30' }, session);
+  assert.deepEqual([(await drawJson()).status, (await drawJson()).matches.length], ['done', 2]);
+});
+
+test('an ordinary pairing is public straight away', async () => {
+  const session = await login();
+  const { id } = await eventWithPlayers(session, ['Ada', 'Bo']);
+  await post(`/admin/events/${id}/rounds`, {}, session);
+  assert.deepEqual([(await drawJson()).status, (await drawJson()).matches.length], ['done', 1]);
+  assert.match(await (await get('/events/winter-muster/pairings')).text(), /class="seat/);
+});
+
+test('only the organiser can run the draw, and drafts stay private', async () => {
+  const session = await login();
+  const id = await createEvent(session);
+  assert.equal((await get('/events/winter-muster/draw')).status, 404);
+  assert.equal((await get('/events/winter-muster/draw.json')).status, 404);
+  await publish(session, id);
+  assert.equal((await get('/events/winter-muster/draw')).status, 200);
+
+  assert.equal((await get(`/admin/events/${id}/draw`)).headers.get('location'), '/admin/login');
+  assert.equal((await draw('', id, 'start')).headers.get('location'), '/admin/login');
+  assert.equal((await loadEventState(db, await event())).rounds.length, 0);
+
+  // Too few players: the page says why instead of offering the button.
+  const page = await (await get(`/admin/events/${id}/draw`, session)).text();
+  assert.match(page, /At least two registered players/);
+  assert.doesNotMatch(page, /Start the round 1 draw/);
+  assert.equal((await draw(session, id, 'bogus')).status, 400);
+});

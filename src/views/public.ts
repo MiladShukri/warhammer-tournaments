@@ -131,6 +131,8 @@ export function eventOverviewPage(state: EventState, isAdmin: boolean): SafeHtml
       ${full ? html`<p class="muted">All places are taken. New sign-ups join the waiting list.</p>` : ''}`;
   } else if (event.finished) {
     cta = html`<p><a class="button" href="/events/${event.slug}/standings">See the final standings</a></p>`;
+  } else if (state.rounds.at(-1)?.draw_revealed != null) {
+    cta = html`<p><a class="button button--primary" href="/events/${event.slug}/draw">Watch the round ${state.rounds.length} draw live</a></p>`;
   } else if (state.rounds.length > 0) {
     cta = html`<p><a class="button button--primary" href="/events/${event.slug}/pairings">See round ${state.rounds.length} pairings</a></p>`;
   } else {
@@ -303,15 +305,19 @@ export function pairingsPage(state: EventState, roundNumber: number, isAdmin: bo
       state,
       'pairings',
       isAdmin,
-      html`<p class="empty">Pairings will appear here once the first round is drawn.</p>`,
+      html`<p class="empty">Pairings will appear here once the first round is drawn. If the organiser is running a live draw, you can <a href="/events/${event.slug}/draw">follow it here</a>.</p>`,
     );
   }
   const matches = state.matches.filter((match) => match.round_number === roundNumber);
+  const drawing = rounds.find((round) => round.number === roundNumber)?.draw_revealed != null;
   return eventFrame(
     state,
     'pairings',
     isAdmin,
     html`${roundNav(event, rounds.map((round) => round.number), roundNumber)}
+    ${drawing
+      ? html`<p class="flash" role="status">The round ${roundNumber} draw is happening now, so only the matches drawn so far are listed. <a href="/events/${event.slug}/draw">Watch the draw live</a>.</p>`
+      : ''}
     <div class="table-scroll"><table class="pairings">
       <caption class="visually-hidden">Round ${roundNumber} pairings</caption>
       <thead><tr>
@@ -491,6 +497,39 @@ export function registerPage(
  * A player's own entry, reached through their private link. Shown straight
  * after registering and whenever they come back to change their list.
  */
+/** On a player's private page: who they play this round, or where to watch the draw. */
+function yourMatch(state: EventState, player: PlayerRow): HtmlValue {
+  const { event, rounds, playersById } = state;
+  if (player.status !== 'registered' || event.finished) return '';
+  const drawLink = `/events/${event.slug}/draw?me=${player.id}`;
+  const round = rounds.at(-1);
+  if (!round) {
+    return html`<p class="muted">On the day, you can <a href="${drawLink}">follow the round 1 draw live</a> and see who you are facing the moment you are drawn.</p>`;
+  }
+  const match = state.matches.find(
+    (m) => m.round_id === round.id && (m.player1_id === player.id || m.player2_id === player.id),
+  );
+  if (!match) {
+    return round.draw_revealed === null
+      ? ''
+      : html`<div class="panel your-match">
+          <h2>Round ${round.number}</h2>
+          <p>The draw is happening now and you have not been drawn yet. <a href="${drawLink}">Watch it live</a>.</p>
+        </div>`;
+  }
+  if (match.player2_id === null) {
+    return html`<div class="panel your-match">
+      <h2>Round ${round.number}: you have the bye</h2>
+      <p>No game for you this round. It counts as a win.</p>
+    </div>`;
+  }
+  const opponent = playersById.get(match.player1_id === player.id ? match.player2_id : match.player1_id);
+  return html`<div class="panel your-match">
+    <h2>Round ${round.number}: you play ${opponent?.name ?? 'an unknown player'}</h2>
+    <p>Table ${match.table_number}${opponent?.faction ? html` · they are bringing ${opponent.faction}` : ''}. <a href="/events/${event.slug}/pairings">See all pairings</a>.</p>
+  </div>`;
+}
+
 export function entryPage(
   state: EventState,
   player: PlayerRow,
@@ -512,6 +551,7 @@ export function entryPage(
     null,
     isAdmin,
     html`${welcome}
+    ${yourMatch(state, player)}
     <h2>Your entry</h2>
     <div class="panel keep-link">
       <p><strong>Keep this link.</strong> It is your private way back to this page${

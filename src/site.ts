@@ -30,6 +30,7 @@ import {
   playerHasMatches,
   playerNameTaken,
   setEventFlag,
+  setDrawRevealed,
   setMatchResults,
   setPlayerEditToken,
   setPlayerStatus,
@@ -44,7 +45,17 @@ import {
   type PlayerInput,
   type PlayerStatus,
 } from './repo.ts';
-import { entryLockReason, loadEventState, registerPlayer, startNextRound } from './tournament.ts';
+import {
+  advanceDraw,
+  drawnOnly,
+  drawView,
+  entryLockReason,
+  loadEventState,
+  nextRoundBlocker,
+  registerPlayer,
+  startNextRound,
+} from './tournament.ts';
+import { drawPage } from './views/draw.ts';
 import {
   adminHomePage,
   eventAdminPage,
@@ -138,6 +149,9 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
 
   const adminEvent = (c: Ctx): Promise<EventRow | undefined> => getEvent(db, Number(c.req.param('id')));
 
+  /** The event as the public pages show it: nothing a live draw has yet to reveal. */
+  const publicState = async (event: EventRow) => drawnOnly(await loadEventState(db, event));
+
   /** This site's address as visitors see it, for building links to hand out. */
   const siteOrigin = (c: Ctx): string => {
     const url = new URL(c.req.url);
@@ -213,19 +227,19 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
   app.get('/events/:slug', async (c) => {
     const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    return page(c, event.name, eventOverviewPage(await loadEventState(db, event), c.get('isAdmin')));
+    return page(c, event.name, eventOverviewPage(await publicState(event), c.get('isAdmin')));
   });
 
   app.get('/events/:slug/players', async (c) => {
     const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    return page(c, `Players · ${event.name}`, playersPage(await loadEventState(db, event), c.get('isAdmin')));
+    return page(c, `Players · ${event.name}`, playersPage(await publicState(event), c.get('isAdmin')));
   });
 
   app.get('/events/:slug/players/:playerId{[0-9]+}', async (c) => {
     const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    const state = await loadEventState(db, event);
+    const state = await publicState(event);
     const player = state.playersById.get(Number(c.req.param('playerId')));
     if (!player) return notFound(c);
     return page(c, `${player.name} · ${event.name}`, playerPage(state, player, c.get('isAdmin')));
@@ -234,7 +248,7 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
   app.get('/events/:slug/pairings', async (c) => {
     const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    const state = await loadEventState(db, event);
+    const state = await publicState(event);
     const asked = Number(c.req.query('round'));
     const round = state.rounds.some((r) => r.number === asked) ? asked : state.rounds.length;
     return page(c, `Pairings · ${event.name}`, pairingsPage(state, round, c.get('isAdmin')));
@@ -243,7 +257,27 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
   app.get('/events/:slug/standings', async (c) => {
     const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    return page(c, `Standings · ${event.name}`, standingsPage(await loadEventState(db, event), c.get('isAdmin')));
+    return page(c, `Standings · ${event.name}`, standingsPage(await publicState(event), c.get('isAdmin')));
+  });
+
+  // The live draw, for players following along. The page asks for the JSON
+  // every few seconds, so neither may ever include a match not yet revealed.
+  app.get('/events/:slug/draw', async (c) => {
+    const event = await visibleEvent(c);
+    if (!event) return notFound(c);
+    const state = await loadEventState(db, event);
+    const everyone = state.players
+      .filter((player) => player.status === 'registered')
+      .map((player) => ({ id: player.id, name: player.name, faction: player.faction }));
+    c.header('Cache-Control', 'no-store');
+    return page(c, `Draw · ${event.name}`, drawPage(event, drawView(state, false), { everyone }));
+  });
+
+  app.get('/events/:slug/draw.json', async (c) => {
+    const event = await visibleEvent(c);
+    if (!event) return c.json({ error: 'Not found' }, 404);
+    c.header('Cache-Control', 'no-store');
+    return c.json(drawView(await loadEventState(db, event), false));
   });
 
   app.get('/events/:slug/register', async (c) => {
@@ -313,7 +347,7 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
     // The address is a secret: keep it out of caches and search engines.
     c.header('Cache-Control', 'no-store');
     c.header('X-Robots-Tag', 'noindex');
-    const state = await loadEventState(db, event);
+    const state = await publicState(event);
     const lock = entryLockReason(event, state.rounds.length, player, today());
     return { event, player, state, lock, link: entryLink(c, event, token) };
   };
@@ -469,14 +503,52 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
     return c.redirect(`/admin/events/${event.id}#rounds-heading`, 303);
   });
 
+  app.get('/admin/events/:id{[0-9]+}/draw', async (c) => {
+    const event = await adminEvent(c);
+    if (!event) return notFound(c);
+    const state = await loadEventState(db, event);
+    return page(
+      c,
+      `Draw · ${event.name}`,
+      drawPage(event, drawView(state, true), {
+        admin: { blocker: nextRoundBlocker(state), shareLink: `${siteOrigin(c)}/events/${event.slug}/draw` },
+      }),
+    );
+  });
+
+  // `start` draws the next round with every match hidden; `next` and `all`
+  // reveal them. The draw page's script asks for JSON so it can animate the
+  // reveal; without the script the page simply reloads.
+  app.post('/admin/events/:id{[0-9]+}/draw', async (c) => {
+    const event = await adminEvent(c);
+    if (!event) return notFound(c);
+    const { action } = await readForm(c);
+    const wantsJson = (c.req.header('accept') ?? '').includes('application/json');
+    let error: string | null = null;
+    if (action === 'start') {
+      const result = await startNextRound(db, event.id, undefined, true);
+      if (!result.ok) error = result.error;
+    } else if (action === 'next' || action === 'all') {
+      await advanceDraw(db, event.id, action === 'all');
+    } else {
+      return c.text('Unknown action.', 400);
+    }
+    if (wantsJson) {
+      if (error) return c.json({ error }, 409);
+      return c.json(drawView(await loadEventState(db, event), true));
+    }
+    if (error) flash(c, 'error', error);
+    return c.redirect(`/admin/events/${event.id}/draw`, 303);
+  });
+
   app.post('/admin/events/:id{[0-9]+}/rounds/:number{[0-9]+}/results', async (c) => {
     const event = await adminEvent(c);
     if (!event) return notFound(c);
     const number = Number(c.req.param('number'));
-    const matches = (await loadEventState(db, event)).matches.filter(
-      (match) => match.round_number === number && match.player2_id !== null,
-    );
+    const state = await loadEventState(db, event);
+    const matches = state.matches.filter((match) => match.round_number === number && match.player2_id !== null);
     if (matches.length === 0) return notFound(c);
+    const round = state.rounds.find((r) => r.number === number);
 
     const form = await readForm(c);
     const results: MatchResult[] = [];
@@ -501,6 +573,8 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
       saved += 1;
     }
     await setMatchResults(db, results);
+    // Once games are being scored the draw is over, so stop hiding the rest of it.
+    if (saved > 0 && round && round.draw_revealed !== null) await setDrawRevealed(db, round.id, null);
 
     if (rejected > 0) {
       flash(

@@ -99,6 +99,11 @@ const MIGRATIONS: string[] = [
   CREATE UNIQUE INDEX players_edit_token ON ${SCHEMA}.players (edit_token_hash)
     WHERE edit_token_hash IS NOT NULL;
   `,
+  `
+  -- A live draw reveals a round one match at a time. This counts how many
+  -- matches have been revealed so far; NULL means the whole round is public.
+  ALTER TABLE ${SCHEMA}.rounds ADD COLUMN draw_revealed integer;
+  `,
 ];
 
 /** Brings the schema up to date. Safe to run from several processes at once. */

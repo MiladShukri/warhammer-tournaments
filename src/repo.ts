@@ -43,6 +43,11 @@ export interface RoundRow {
   id: number;
   event_id: number;
   number: number;
+  /**
+   * During a live draw, how many of the round's matches (in table order,
+   * bye last) have been revealed. Null once the whole round is public.
+   */
+  draw_revealed: number | null;
 }
 
 export interface MatchRow {
@@ -320,17 +325,21 @@ export function listMatches(q: Queryable, eventId: number): Promise<MatchRow[]> 
   );
 }
 
-/** Stores a round. Byes are scored straight away as a win worth `byeVp`. */
+/**
+ * Stores a round. Byes are scored straight away as a win worth `byeVp`.
+ * With `liveDraw` the pairings start hidden, to be revealed one at a time.
+ */
 export async function createRound(
   tx: Queryable,
   eventId: number,
   number: number,
   pairings: Pairing[],
   byeVp: number,
+  liveDraw = false,
 ): Promise<void> {
   const [round] = await tx.query<{ id: number }>(
-    `INSERT INTO ${ROUNDS} (event_id, number) VALUES ($1, $2) RETURNING id`,
-    [eventId, number],
+    `INSERT INTO ${ROUNDS} (event_id, number, draw_revealed) VALUES ($1, $2, $3) RETURNING id`,
+    [eventId, number, liveDraw && pairings.length > 0 ? 0 : null],
   );
   if (pairings.length === 0) return;
 
@@ -349,6 +358,11 @@ export async function createRound(
      VALUES ${values.join(', ')}`,
     params,
   );
+}
+
+/** Sets how many matches of a live draw are revealed; null reveals the whole round. */
+export async function setDrawRevealed(q: Queryable, roundId: number, revealed: number | null): Promise<void> {
+  await q.query(`UPDATE ${ROUNDS} SET draw_revealed = $1 WHERE id = $2`, [revealed, roundId]);
 }
 
 export async function deleteRound(q: Queryable, roundId: number): Promise<void> {

@@ -10,6 +10,7 @@ import {
   listPlayers,
   listRounds,
   lockEvent,
+  setDrawRevealed,
   setEventFlag,
   type EventRow,
   type MatchRow,
@@ -37,16 +38,133 @@ export async function loadEventState(q: Queryable, event: EventRow): Promise<Eve
   const players = await listPlayers(q, event.id);
   const rounds = await listRounds(q, event.id);
   const matches = await listMatches(q, event.id);
-  // Waitlisted players never took a seat, so they stay out of the table.
-  const ranked = players.filter((player) => player.status !== 'waitlist').map((player) => player.id);
   return {
     event,
     players,
     playersById: new Map(players.map((player) => [player.id, player])),
     rounds,
     matches,
-    standings: computeStandings(ranked, matches.map(toGame)),
+    standings: standingsFor(players, matches),
   };
+}
+
+function standingsFor(players: PlayerRow[], matches: MatchRow[]): Standing[] {
+  // Waitlisted players never took a seat, so they stay out of the table.
+  const ranked = players.filter((player) => player.status !== 'waitlist').map((player) => player.id);
+  return computeStandings(ranked, matches.map(toGame));
+}
+
+// -------------------------------------------------------------- live draw
+
+/** How many of a round's matches the public may see. */
+function revealedCount(round: RoundRow, roundMatches: MatchRow[]): number {
+  return round.draw_revealed === null ? roundMatches.length : Math.min(round.draw_revealed, roundMatches.length);
+}
+
+/**
+ * The event as the public may see it: matches a live draw has not revealed
+ * yet are left out, and the standings ignore them (a hidden bye is already
+ * scored, so it would otherwise give itself away).
+ */
+export function drawnOnly(state: EventState): EventState {
+  if (state.rounds.every((round) => round.draw_revealed === null)) return state;
+  const matches = state.rounds.flatMap((round) => {
+    const roundMatches = state.matches.filter((match) => match.round_id === round.id);
+    return roundMatches.slice(0, revealedCount(round, roundMatches));
+  });
+  return { ...state, matches, standings: standingsFor(state.players, matches) };
+}
+
+export interface DrawSeat {
+  id: number;
+  name: string;
+  faction: string;
+}
+
+export interface DrawMatch {
+  /** Null for the bye. */
+  table: number | null;
+  p1: DrawSeat;
+  /** Null when `p1` has the bye. */
+  p2: DrawSeat | null;
+}
+
+/** What the draw pages show. Safe to send to anyone: undrawn matches are not in it. */
+export interface DrawView {
+  round: number;
+  /** `waiting`: not drawn yet. `live`: being revealed. `done`: all revealed. */
+  status: 'waiting' | 'live' | 'done';
+  /** Matches in the round, including any bye. An estimate while waiting. */
+  total: number;
+  /** Revealed matches, in the order they were revealed. */
+  matches: DrawMatch[];
+  /** Players still to be drawn, by name so the order gives nothing away. */
+  pot: DrawSeat[];
+  /** True once the event is over, so pages can stop checking for news. */
+  finished: boolean;
+}
+
+/**
+ * @param upcoming show the round that is about to be drawn, when there is one,
+ *   instead of the last one drawn (the organiser's view before pressing start)
+ */
+export function drawView(state: EventState, upcoming: boolean): DrawView {
+  const { event, players, playersById, rounds } = state;
+  const seat = (player: PlayerRow): DrawSeat => ({ id: player.id, name: player.name, faction: player.faction });
+  const seatOf = (id: number): DrawSeat =>
+    seat(playersById.get(id) ?? ({ id, name: 'Unknown player', faction: '' } as PlayerRow));
+  const byName = (a: DrawSeat, b: DrawSeat) => a.name.localeCompare(b.name) || a.id - b.id;
+
+  const last = rounds.at(-1);
+  const live = last !== undefined && last.draw_revealed !== null;
+  if (!last || (!live && upcoming && nextRoundBlocker(state) === null)) {
+    const pot = players.filter((player) => player.status === 'registered').map(seat).sort(byName);
+    return {
+      round: rounds.length + 1,
+      status: 'waiting',
+      total: Math.ceil(pot.length / 2),
+      matches: [],
+      pot,
+      finished: event.finished,
+    };
+  }
+
+  const roundMatches = state.matches.filter((match) => match.round_id === last.id);
+  const revealed = revealedCount(last, roundMatches);
+  const pot = roundMatches
+    .slice(revealed)
+    .flatMap((match) => (match.player2_id === null ? [match.player1_id] : [match.player1_id, match.player2_id]))
+    .map(seatOf)
+    .sort(byName);
+  return {
+    round: last.number,
+    status: revealed < roundMatches.length ? 'live' : 'done',
+    total: roundMatches.length,
+    matches: roundMatches.slice(0, revealed).map((match) => ({
+      table: match.table_number,
+      p1: seatOf(match.player1_id),
+      p2: match.player2_id === null ? null : seatOf(match.player2_id),
+    })),
+    pot,
+    finished: event.finished,
+  };
+}
+
+/**
+ * Reveals the next match of the live draw in progress, or every remaining
+ * match with `all`. Does nothing when no draw is in progress.
+ */
+export function advanceDraw(db: Db, eventId: number, all: boolean): Promise<void> {
+  return db.transaction(async (tx) => {
+    // Locked so two quick presses reveal two matches, not the same one twice.
+    const event = await lockEvent(tx, eventId);
+    if (!event) return;
+    const round = (await listRounds(tx, eventId)).at(-1);
+    if (!round || round.draw_revealed === null) return;
+    const total = (await listMatches(tx, eventId)).filter((match) => match.round_id === round.id).length;
+    const revealed = all ? total : round.draw_revealed + 1;
+    await setDrawRevealed(tx, round.id, revealed >= total ? null : revealed);
+  });
 }
 
 /** Why the next round cannot be paired yet, or null when it can. */
@@ -93,8 +211,16 @@ export type StartRoundResult = { ok: true; round: number } | { ok: false; error:
  *
  * The event is locked while this runs, so pressing the button twice (or two
  * organisers pressing it at once) cannot create the same round twice.
+ *
+ * @param liveDraw keep the pairings hidden from the public until they are
+ *   revealed one at a time with `advanceDraw`
  */
-export function startNextRound(db: Db, eventId: number, rng?: () => number): Promise<StartRoundResult> {
+export function startNextRound(
+  db: Db,
+  eventId: number,
+  rng?: () => number,
+  liveDraw = false,
+): Promise<StartRoundResult> {
   return db.transaction(async (tx): Promise<StartRoundResult> => {
     const event = await lockEvent(tx, eventId);
     if (!event) return { ok: false, error: 'This event no longer exists.' };
@@ -108,7 +234,7 @@ export function startNextRound(db: Db, eventId: number, rng?: () => number): Pro
       .map((player) => player.id);
     const pairings = pairRound(active, state.matches.map(toGame), rng, event.pairing_mode);
 
-    await createRound(tx, event.id, number, pairings, event.bye_vp);
+    await createRound(tx, event.id, number, pairings, event.bye_vp, liveDraw);
     if (number === 1) await setEventFlag(tx, event.id, 'registration_open', false);
     return { ok: true, round: number };
   });
