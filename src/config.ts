@@ -3,7 +3,12 @@ import { randomBytes } from 'node:crypto';
 export interface Config {
   siteName: string;
   port: number;
-  databasePath: string;
+  /** Postgres connection string (Supabase). Empty means use the local embedded database. */
+  databaseUrl: string;
+  /** PEM certificate of the database's certificate authority, to verify its identity. */
+  databaseCaCert: string;
+  /** Folder for the embedded database used when `databaseUrl` is empty. */
+  localDataDir: string;
   adminPassword: string;
   sessionSecret: string;
   production: boolean;
@@ -11,19 +16,23 @@ export interface Config {
 }
 
 /**
- * Reads configuration from the environment. In production the two secrets
- * must be set; in development missing ones are generated for this process
- * and the password is printed so you can log in.
+ * Reads configuration from the environment. In production the secrets and a
+ * database URL must be set; in development missing secrets are generated for
+ * this process (the password is printed so you can log in) and the database
+ * falls back to an embedded one stored on disk.
  */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const production = env.NODE_ENV === 'production';
   let adminPassword = env.ADMIN_PASSWORD ?? '';
   let sessionSecret = env.SESSION_SECRET ?? '';
+  // POSTGRES_URL is what the Supabase integration for Vercel sets.
+  const databaseUrl = (env.DATABASE_URL || env.POSTGRES_URL || '').trim();
 
   if (production) {
     const missing = [
       !adminPassword && 'ADMIN_PASSWORD',
       !sessionSecret && 'SESSION_SECRET',
+      !databaseUrl && 'DATABASE_URL',
     ].filter(Boolean);
     if (missing.length > 0) {
       throw new Error(`Missing required environment variables: ${missing.join(', ')}`);
@@ -44,10 +53,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     siteName: env.SITE_NAME?.trim() || 'Warhammer Tournaments',
     port,
-    databasePath: env.DATABASE_PATH?.trim() || './data/tournaments.db',
+    databaseUrl,
+    // Env var editors often turn newlines into the two characters "\n".
+    databaseCaCert: (env.DATABASE_CA_CERT ?? '').replace(/\\n/g, '\n').trim(),
+    localDataDir: env.LOCAL_DATA_DIR?.trim() || './data/pgdata',
     adminPassword,
     sessionSecret,
     production,
-    trustProxy: env.TRUST_PROXY === '1' || env.TRUST_PROXY === 'true',
+    // Vercel always sets X-Forwarded-For itself, so it can be trusted there.
+    trustProxy: env.TRUST_PROXY === '1' || env.TRUST_PROXY === 'true' || Boolean(env.VERCEL),
   };
 }

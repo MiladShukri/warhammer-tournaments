@@ -1,14 +1,18 @@
-import type { Db } from './db.ts';
+import type { Db, Queryable } from './db.ts';
 import { pairRound } from './domain/pairing.ts';
 import { computeStandings, isReported, type Game, type Standing } from './domain/standings.ts';
 import {
+  addPlayer,
+  countPlayers,
   createRound,
   listMatches,
   listPlayers,
   listRounds,
+  lockEvent,
   setEventFlag,
   type EventRow,
   type MatchRow,
+  type PlayerInput,
   type PlayerRow,
   type RoundRow,
 } from './repo.ts';
@@ -27,10 +31,11 @@ export function toGame(match: MatchRow): Game {
   return { p1: match.player1_id, p2: match.player2_id, p1Vp: match.p1_vp, p2Vp: match.p2_vp };
 }
 
-export function loadEventState(db: Db, event: EventRow): EventState {
-  const players = listPlayers(db, event.id);
-  const rounds = listRounds(db, event.id);
-  const matches = listMatches(db, event.id);
+export async function loadEventState(q: Queryable, event: EventRow): Promise<EventState> {
+  // One after another on purpose: inside a transaction there is a single connection.
+  const players = await listPlayers(q, event.id);
+  const rounds = await listRounds(q, event.id);
+  const matches = await listMatches(q, event.id);
   // Waitlisted players never took a seat, so they stay out of the table.
   const ranked = players.filter((player) => player.status !== 'waitlist').map((player) => player.id);
   return {
@@ -42,8 +47,6 @@ export function loadEventState(db: Db, event: EventRow): EventState {
     standings: computeStandings(ranked, matches.map(toGame)),
   };
 }
-
-export type StartRoundResult = { ok: true; round: number } | { ok: false; error: string };
 
 /** Why the next round cannot be paired yet, or null when it can. */
 export function nextRoundBlocker(state: EventState): string | null {
@@ -61,23 +64,48 @@ export function nextRoundBlocker(state: EventState): string | null {
   return null;
 }
 
+export type StartRoundResult = { ok: true; round: number } | { ok: false; error: string };
+
 /**
  * Pairs and stores the next round. Public registration is closed when the
  * first round starts; the organiser can still add late players by hand.
+ *
+ * The event is locked while this runs, so pressing the button twice (or two
+ * organisers pressing it at once) cannot create the same round twice.
  */
-export function startNextRound(db: Db, state: EventState, rng?: () => number): StartRoundResult {
-  const blocker = nextRoundBlocker(state);
-  if (blocker) return { ok: false, error: blocker };
+export function startNextRound(db: Db, eventId: number, rng?: () => number): Promise<StartRoundResult> {
+  return db.transaction(async (tx): Promise<StartRoundResult> => {
+    const event = await lockEvent(tx, eventId);
+    if (!event) return { ok: false, error: 'This event no longer exists.' };
+    const state = await loadEventState(tx, event);
+    const blocker = nextRoundBlocker(state);
+    if (blocker) return { ok: false, error: blocker };
 
-  const number = state.rounds.length + 1;
-  const active = state.players
-    .filter((player) => player.status === 'registered')
-    .map((player) => player.id);
-  const pairings = pairRound(active, state.matches.map(toGame), rng, state.event.pairing_mode);
+    const number = state.rounds.length + 1;
+    const active = state.players
+      .filter((player) => player.status === 'registered')
+      .map((player) => player.id);
+    const pairings = pairRound(active, state.matches.map(toGame), rng, event.pairing_mode);
 
-  db.transaction(() => {
-    createRound(db, state.event.id, number, pairings, state.event.bye_vp);
-    if (number === 1) setEventFlag(db, state.event.id, 'registration_open', false);
-  })();
-  return { ok: true, round: number };
+    await createRound(tx, event.id, number, pairings, event.bye_vp);
+    if (number === 1) await setEventFlag(tx, event.id, 'registration_open', false);
+    return { ok: true, round: number };
+  });
+}
+
+export type RegisterResult = { ok: true; player: PlayerRow } | { ok: false; reason: 'closed' };
+
+/**
+ * Public sign-up. Takes a place if one is free, otherwise joins the waiting
+ * list. The event is locked while this runs so two people signing up at the
+ * same moment cannot both take the last place.
+ */
+export function registerPlayer(db: Db, eventId: number, input: PlayerInput): Promise<RegisterResult> {
+  return db.transaction(async (tx): Promise<RegisterResult> => {
+    const event = await lockEvent(tx, eventId);
+    if (!event || !event.registration_open) return { ok: false, reason: 'closed' };
+    const full = event.capacity !== null && (await countPlayers(tx, event.id, 'registered')) >= event.capacity;
+    const player = await addPlayer(tx, event.id, input, full ? 'waitlist' : 'registered');
+    return { ok: true, player };
+  });
 }

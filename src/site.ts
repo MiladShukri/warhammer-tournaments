@@ -1,17 +1,13 @@
-import { relative, resolve } from 'node:path';
-import { getConnInfo } from '@hono/node-server/conninfo';
-import { serveStatic } from '@hono/node-server/serve-static';
-import { Hono, type Context } from 'hono';
+import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
 import { endSession, hasSession, passwordMatches, RateLimiter, startSession } from './auth.ts';
 import type { Config } from './config.ts';
-import type { Db } from './db.ts';
+import { isUniqueViolation, type Db } from './db.ts';
 import { GAME_SYSTEMS, gameSystem } from './games.ts';
 import {
   addPlayer,
-  countPlayers,
   createEvent,
   deleteEvent,
   deletePlayer,
@@ -25,7 +21,7 @@ import {
   playerHasMatches,
   playerNameTaken,
   setEventFlag,
-  setMatchResult,
+  setMatchResults,
   setPlayerStatus,
   setPlayerToggle,
   updateEvent,
@@ -33,10 +29,11 @@ import {
   type EventFlag,
   type EventInput,
   type EventRow,
+  type MatchResult,
   type PlayerInput,
   type PlayerStatus,
 } from './repo.ts';
-import { loadEventState, startNextRound } from './tournament.ts';
+import { loadEventState, registerPlayer, startNextRound } from './tournament.ts';
 import {
   adminHomePage,
   eventAdminPage,
@@ -65,11 +62,19 @@ type Env = { Variables: { isAdmin: boolean } };
 type Ctx = Context<Env>;
 type Form = Record<string, string>;
 
-const PUBLIC_DIR = resolve(import.meta.dirname, '..', 'public');
 const FLASH_COOKIE = 'flash';
 const MAX_SCORE = 999;
+const NAME_TAKEN = 'A player with this name is already in the event.';
 
-export function createApp(db: Db, config: Config): Hono<Env> {
+/** Things only a long-running Node server can provide; a serverless host has its own. */
+export interface HostExtras {
+  /** Serves `/static/*`. On Vercel the CDN serves the `public` folder instead. */
+  staticFiles?: MiddlewareHandler;
+  /** The address of the connecting socket, for rate limiting when not behind a proxy. */
+  clientAddress?: (c: Context) => string | undefined;
+}
+
+export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono<Env> {
   const app = new Hono<Env>();
   const loginLimiter = new RateLimiter(10, 15 * 60 * 1000);
   const registrationLimiter = new RateLimiter(20, 60 * 60 * 1000);
@@ -107,19 +112,19 @@ export function createApp(db: Db, config: Config): Hono<Env> {
       if (forwarded) return forwarded;
     }
     try {
-      return getConnInfo(c).remote.address ?? 'unknown';
+      return extras.clientAddress?.(c) ?? 'unknown';
     } catch {
       return 'unknown';
     }
   };
 
   /** Published events for everyone; drafts only for the organiser. */
-  const visibleEvent = (c: Ctx): EventRow | undefined => {
-    const event = getEventBySlug(db, c.req.param('slug') ?? '');
+  const visibleEvent = async (c: Ctx): Promise<EventRow | undefined> => {
+    const event = await getEventBySlug(db, c.req.param('slug') ?? '');
     return event && (event.published || c.get('isAdmin')) ? event : undefined;
   };
 
-  const adminEvent = (c: Ctx): EventRow | undefined => getEvent(db, Number(c.req.param('id')));
+  const adminEvent = (c: Ctx): Promise<EventRow | undefined> => getEvent(db, Number(c.req.param('id')));
 
   // --------------------------------------------------------- middleware
 
@@ -137,13 +142,7 @@ export function createApp(db: Db, config: Config): Hono<Env> {
     }),
   );
 
-  app.use(
-    '/static/*',
-    serveStatic({
-      root: relative(process.cwd(), PUBLIC_DIR) || '.',
-      rewriteRequestPath: (path) => path.replace(/^\/static/, ''),
-    }),
-  );
+  if (extras.staticFiles) app.use('/static/*', extras.staticFiles);
 
   app.get('/healthz', (c) => c.text('ok'));
 
@@ -184,50 +183,50 @@ export function createApp(db: Db, config: Config): Hono<Env> {
 
   // ------------------------------------------------------- public pages
 
-  app.get('/', (c) =>
-    page(c, config.siteName, homePage(config.siteName, listEvents(db, { includeDrafts: false }))),
+  app.get('/', async (c) =>
+    page(c, config.siteName, homePage(config.siteName, await listEvents(db, { includeDrafts: false }))),
   );
 
-  app.get('/events/:slug', (c) => {
-    const event = visibleEvent(c);
+  app.get('/events/:slug', async (c) => {
+    const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    return page(c, event.name, eventOverviewPage(loadEventState(db, event), c.get('isAdmin')));
+    return page(c, event.name, eventOverviewPage(await loadEventState(db, event), c.get('isAdmin')));
   });
 
-  app.get('/events/:slug/players', (c) => {
-    const event = visibleEvent(c);
+  app.get('/events/:slug/players', async (c) => {
+    const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    const state = loadEventState(db, event);
+    const state = await loadEventState(db, event);
     const welcomed = state.playersById.get(Number(c.req.query('welcome'))) ?? null;
     return page(c, `Players · ${event.name}`, playersPage(state, c.get('isAdmin'), welcomed));
   });
 
-  app.get('/events/:slug/players/:playerId{[0-9]+}', (c) => {
-    const event = visibleEvent(c);
+  app.get('/events/:slug/players/:playerId{[0-9]+}', async (c) => {
+    const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    const state = loadEventState(db, event);
+    const state = await loadEventState(db, event);
     const player = state.playersById.get(Number(c.req.param('playerId')));
     if (!player) return notFound(c);
     return page(c, `${player.name} · ${event.name}`, playerPage(state, player, c.get('isAdmin')));
   });
 
-  app.get('/events/:slug/pairings', (c) => {
-    const event = visibleEvent(c);
+  app.get('/events/:slug/pairings', async (c) => {
+    const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    const state = loadEventState(db, event);
+    const state = await loadEventState(db, event);
     const asked = Number(c.req.query('round'));
     const round = state.rounds.some((r) => r.number === asked) ? asked : state.rounds.length;
     return page(c, `Pairings · ${event.name}`, pairingsPage(state, round, c.get('isAdmin')));
   });
 
-  app.get('/events/:slug/standings', (c) => {
-    const event = visibleEvent(c);
+  app.get('/events/:slug/standings', async (c) => {
+    const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    return page(c, `Standings · ${event.name}`, standingsPage(loadEventState(db, event), c.get('isAdmin')));
+    return page(c, `Standings · ${event.name}`, standingsPage(await loadEventState(db, event), c.get('isAdmin')));
   });
 
-  app.get('/events/:slug/register', (c) => {
-    const event = visibleEvent(c);
+  app.get('/events/:slug/register', async (c) => {
+    const event = await visibleEvent(c);
     if (!event) return notFound(c);
     if (!event.registration_open) {
       flash(c, 'error', 'Registration for this event is closed.');
@@ -236,41 +235,50 @@ export function createApp(db: Db, config: Config): Hono<Env> {
     return page(
       c,
       `Register · ${event.name}`,
-      registerPage(loadEventState(db, event), EMPTY_PLAYER, {}, c.get('isAdmin')),
+      registerPage(await loadEventState(db, event), EMPTY_PLAYER, {}, c.get('isAdmin')),
     );
   });
 
   app.post('/events/:slug/register', async (c) => {
-    const event = visibleEvent(c);
+    const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    if (!event.registration_open) {
+    const closed = () => {
       flash(c, 'error', 'Registration for this event is closed.');
       return c.redirect(`/events/${event.slug}`, 303);
-    }
+    };
+    if (!event.registration_open) return closed();
     const form = await readForm(c);
     // Bots fill every field, including the hidden one. Pretend it worked.
     if (form.website) return c.redirect(`/events/${event.slug}/players`, 303);
 
     const { input, errors } = validatePlayer(form);
-    if (!errors.name && playerNameTaken(db, event.id, input.name)) {
-      errors.name = 'Someone with this name is already registered. Add an initial or nickname to tell you apart.';
-    }
+    const duplicate = 'Someone with this name is already registered. Add an initial or nickname to tell you apart.';
+    if (!errors.name && (await playerNameTaken(db, event.id, input.name))) errors.name = duplicate;
     const key = clientKey(c);
     if (Object.keys(errors).length === 0 && registrationLimiter.blocked(key)) {
       errors.form = 'Too many sign-ups from this connection. Please try again later.';
     }
-    if (Object.keys(errors).length > 0) {
-      return page(
+    const showErrors = async () =>
+      page(
         c,
         `Register · ${event.name}`,
-        registerPage(loadEventState(db, event), input, errors, c.get('isAdmin')),
+        registerPage(await loadEventState(db, event), input, errors, c.get('isAdmin')),
         errors.form ? 429 : 422,
       );
+    if (Object.keys(errors).length > 0) return showErrors();
+
+    let result;
+    try {
+      result = await registerPlayer(db, event.id, input);
+    } catch (error) {
+      // Two people submitting the same name at the same moment.
+      if (!isUniqueViolation(error)) throw error;
+      errors.name = duplicate;
+      return showErrors();
     }
+    if (!result.ok) return closed();
     registrationLimiter.record(key);
-    const full = event.capacity !== null && countPlayers(db, event.id, 'registered') >= event.capacity;
-    const player = addPlayer(db, event.id, input, full ? 'waitlist' : 'registered');
-    return c.redirect(`/events/${event.slug}/players?welcome=${player.id}`, 303);
+    return c.redirect(`/events/${event.slug}/players?welcome=${result.player.id}`, 303);
   });
 
   // ---------------------------------------------------- organiser login
@@ -302,7 +310,9 @@ export function createApp(db: Db, config: Config): Hono<Env> {
 
   // --------------------------------------------------- organiser: events
 
-  app.get('/admin', (c) => page(c, 'Your events', adminHomePage(listEvents(db, { includeDrafts: true }))));
+  app.get('/admin', async (c) =>
+    page(c, 'Your events', adminHomePage(await listEvents(db, { includeDrafts: true }))),
+  );
 
   app.get('/admin/events/new', (c) => {
     const system = GAME_SYSTEMS[0];
@@ -325,19 +335,19 @@ export function createApp(db: Db, config: Config): Hono<Env> {
   app.post('/admin/events', async (c) => {
     const { input, values, errors } = validateEvent(await readForm(c));
     if (!input) return page(c, 'New event', eventFormPage(null, values, errors), 422);
-    const event = createEvent(db, input);
+    const event = await createEvent(db, input);
     flash(c, 'ok', 'Event created as a draft. Publish it when you are ready.');
     return c.redirect(`/admin/events/${event.id}`, 303);
   });
 
-  app.get('/admin/events/:id{[0-9]+}', (c) => {
-    const event = adminEvent(c);
+  app.get('/admin/events/:id{[0-9]+}', async (c) => {
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
-    return page(c, `Manage · ${event.name}`, eventAdminPage(loadEventState(db, event), EMPTY_PLAYER, {}));
+    return page(c, `Manage · ${event.name}`, eventAdminPage(await loadEventState(db, event), EMPTY_PLAYER, {}));
   });
 
-  app.get('/admin/events/:id{[0-9]+}/edit', (c) => {
-    const event = adminEvent(c);
+  app.get('/admin/events/:id{[0-9]+}/edit', async (c) => {
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
     const values: EventFormValues = {
       name: event.name,
@@ -356,76 +366,78 @@ export function createApp(db: Db, config: Config): Hono<Env> {
   });
 
   app.post('/admin/events/:id{[0-9]+}', async (c) => {
-    const event = adminEvent(c);
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
     const { input, values, errors } = validateEvent(await readForm(c));
     if (!input) return page(c, `Edit · ${event.name}`, eventFormPage(event, values, errors), 422);
-    updateEvent(db, event.id, input);
+    await updateEvent(db, event.id, input);
     flash(c, 'ok', 'Event details saved.');
     return c.redirect(`/admin/events/${event.id}`, 303);
   });
 
   app.post('/admin/events/:id{[0-9]+}/flags', async (c) => {
-    const event = adminEvent(c);
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
     const form = await readForm(c);
     const flag = form.flag as EventFlag;
     if (!EVENT_FLAGS.includes(flag)) return c.text('Unknown setting.', 400);
     const value = form.value === '1';
-    setEventFlag(db, event.id, flag, value);
-    if (flag === 'finished' && value) setEventFlag(db, event.id, 'registration_open', false);
+    await setEventFlag(db, event.id, flag, value);
+    if (flag === 'finished' && value) await setEventFlag(db, event.id, 'registration_open', false);
     return c.redirect(`/admin/events/${event.id}`, 303);
   });
 
-  app.post('/admin/events/:id{[0-9]+}/delete', (c) => {
-    const event = adminEvent(c);
+  app.post('/admin/events/:id{[0-9]+}/delete', async (c) => {
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
-    deleteEvent(db, event.id);
+    await deleteEvent(db, event.id);
     flash(c, 'ok', `${event.name} was deleted.`);
     return c.redirect('/admin', 303);
   });
 
   // --------------------------------------------------- organiser: rounds
 
-  app.post('/admin/events/:id{[0-9]+}/rounds', (c) => {
-    const event = adminEvent(c);
+  app.post('/admin/events/:id{[0-9]+}/rounds', async (c) => {
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
-    const result = startNextRound(db, loadEventState(db, event));
+    const result = await startNextRound(db, event.id);
     if (result.ok) flash(c, 'ok', `Round ${result.round} is paired.`);
     else flash(c, 'error', result.error);
     return c.redirect(`/admin/events/${event.id}#rounds-heading`, 303);
   });
 
   app.post('/admin/events/:id{[0-9]+}/rounds/:number{[0-9]+}/results', async (c) => {
-    const event = adminEvent(c);
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
     const number = Number(c.req.param('number'));
-    const matches = loadEventState(db, event).matches.filter(
+    const matches = (await loadEventState(db, event)).matches.filter(
       (match) => match.round_number === number && match.player2_id !== null,
     );
     if (matches.length === 0) return notFound(c);
 
     const form = await readForm(c);
+    const results: MatchResult[] = [];
     let saved = 0;
     let rejected = 0;
-    db.transaction(() => {
-      for (const match of matches) {
-        const a = form[`m${match.id}_p1`] ?? '';
-        const b = form[`m${match.id}_p2`] ?? '';
-        if (a === '' && b === '') {
-          if (match.p1_vp !== null || match.p2_vp !== null) setMatchResult(db, match.id, null, null);
-          continue;
+    for (const match of matches) {
+      const a = form[`m${match.id}_p1`] ?? '';
+      const b = form[`m${match.id}_p2`] ?? '';
+      if (a === '' && b === '') {
+        if (match.p1_vp !== null || match.p2_vp !== null) {
+          results.push({ matchId: match.id, p1Vp: null, p2Vp: null });
         }
-        const p1 = parseInteger(a, 0, MAX_SCORE);
-        const p2 = parseInteger(b, 0, MAX_SCORE);
-        if (p1 === null || p2 === null) {
-          rejected += 1;
-          continue;
-        }
-        setMatchResult(db, match.id, p1, p2);
-        saved += 1;
+        continue;
       }
-    })();
+      const p1 = parseInteger(a, 0, MAX_SCORE);
+      const p2 = parseInteger(b, 0, MAX_SCORE);
+      if (p1 === null || p2 === null) {
+        rejected += 1;
+        continue;
+      }
+      results.push({ matchId: match.id, p1Vp: p1, p2Vp: p2 });
+      saved += 1;
+    }
+    await setMatchResults(db, results);
 
     if (rejected > 0) {
       flash(
@@ -439,15 +451,15 @@ export function createApp(db: Db, config: Config): Hono<Env> {
     return c.redirect(`/admin/events/${event.id}#rounds-heading`, 303);
   });
 
-  app.post('/admin/events/:id{[0-9]+}/rounds/:number{[0-9]+}/delete', (c) => {
-    const event = adminEvent(c);
+  app.post('/admin/events/:id{[0-9]+}/rounds/:number{[0-9]+}/delete', async (c) => {
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
-    const { rounds } = loadEventState(db, event);
+    const { rounds } = await loadEventState(db, event);
     const last = rounds.at(-1);
     if (!last || last.number !== Number(c.req.param('number'))) {
       flash(c, 'error', 'Only the most recent round can be deleted.');
     } else {
-      deleteRound(db, last.id);
+      await deleteRound(db, last.id);
       flash(c, 'ok', `Round ${last.number} was deleted.`);
     }
     return c.redirect(`/admin/events/${event.id}#rounds-heading`, 303);
@@ -456,26 +468,31 @@ export function createApp(db: Db, config: Config): Hono<Env> {
   // -------------------------------------------------- organiser: players
 
   app.post('/admin/events/:id{[0-9]+}/players', async (c) => {
-    const event = adminEvent(c);
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
     const { input, errors } = validatePlayer(await readForm(c));
-    if (!errors.name && playerNameTaken(db, event.id, input.name)) {
-      errors.name = 'A player with this name is already in the event.';
+    if (!errors.name && (await playerNameTaken(db, event.id, input.name))) errors.name = NAME_TAKEN;
+    if (Object.keys(errors).length === 0) {
+      try {
+        await addPlayer(db, event.id, input, 'registered');
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        errors.name = NAME_TAKEN;
+      }
     }
     if (Object.keys(errors).length > 0) {
-      return page(c, `Manage · ${event.name}`, eventAdminPage(loadEventState(db, event), input, errors), 422);
+      return page(c, `Manage · ${event.name}`, eventAdminPage(await loadEventState(db, event), input, errors), 422);
     }
-    addPlayer(db, event.id, input, 'registered');
     flash(c, 'ok', `${input.name} was added.`);
     return c.redirect(`/admin/events/${event.id}#players-heading`, 303);
   });
 
-  app.get('/admin/events/:id{[0-9]+}/players.csv', (c) => {
-    const event = adminEvent(c);
+  app.get('/admin/events/:id{[0-9]+}/players.csv', async (c) => {
+    const event = await adminEvent(c);
     if (!event) return notFound(c);
     const rows = [
       ['Name', 'Email', 'Faction', 'Club', 'Status', 'Checked in', 'Paid'],
-      ...listPlayers(db, event.id).map((player) => [
+      ...(await listPlayers(db, event.id)).map((player) => [
         player.name,
         player.email,
         player.faction,
@@ -490,73 +507,75 @@ export function createApp(db: Db, config: Config): Hono<Env> {
     return c.body(rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n');
   });
 
-  const adminPlayer = (c: Ctx) => {
-    const event = adminEvent(c);
-    const player = getPlayer(db, Number(c.req.param('playerId')));
+  const adminPlayer = async (c: Ctx) => {
+    const event = await adminEvent(c);
+    const player = await getPlayer(db, Number(c.req.param('playerId')));
     return event && player && player.event_id === event.id ? { event, player } : undefined;
   };
 
-  app.get('/admin/events/:id{[0-9]+}/players/:playerId{[0-9]+}', (c) => {
-    const found = adminPlayer(c);
+  app.get('/admin/events/:id{[0-9]+}/players/:playerId{[0-9]+}', async (c) => {
+    const found = await adminPlayer(c);
     if (!found) return notFound(c);
     return page(c, `Edit ${found.player.name}`, playerEditPage(found.event, found.player, found.player, {}));
   });
 
   app.post('/admin/events/:id{[0-9]+}/players/:playerId{[0-9]+}', async (c) => {
-    const found = adminPlayer(c);
+    const found = await adminPlayer(c);
     if (!found) return notFound(c);
     const { event, player } = found;
     const form = await readForm(c);
     const { input, errors } = validatePlayer(form);
-    if (!errors.name && playerNameTaken(db, event.id, input.name, player.id)) {
-      errors.name = 'Another player in this event already has this name.';
-    }
+    const duplicate = 'Another player in this event already has this name.';
+    if (!errors.name && (await playerNameTaken(db, event.id, input.name, player.id))) errors.name = duplicate;
     const status = form.status as PlayerStatus;
     if (!['registered', 'waitlist', 'dropped'].includes(status)) errors.status = 'Choose a status.';
-    else if (status === 'waitlist' && playerHasMatches(db, player.id)) {
+    else if (status === 'waitlist' && (await playerHasMatches(db, player.id))) {
       errors.status = 'This player has already played, so they cannot go back on the waiting list. Drop them instead.';
+    }
+    if (Object.keys(errors).length === 0) {
+      try {
+        await updatePlayer(db, player.id, { ...input, status });
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        errors.name = duplicate;
+      }
     }
     if (Object.keys(errors).length > 0) {
       return page(c, `Edit ${player.name}`, playerEditPage(event, player, { ...input, status: form.status ?? '' }, errors), 422);
     }
-    updatePlayer(db, player.id, { ...input, status });
     flash(c, 'ok', `${input.name} was updated.`);
     return c.redirect(`/admin/events/${event.id}#players-heading`, 303);
   });
 
   app.post('/admin/events/:id{[0-9]+}/players/:playerId{[0-9]+}/action', async (c) => {
-    const found = adminPlayer(c);
+    const found = await adminPlayer(c);
     if (!found) return notFound(c);
     const { event, player } = found;
     const { action } = await readForm(c);
     switch (action) {
       case 'check_in':
-        setPlayerToggle(db, player.id, 'checked_in', true);
+        await setPlayerToggle(db, player.id, 'checked_in', true);
         break;
       case 'undo_check_in':
-        setPlayerToggle(db, player.id, 'checked_in', false);
+        await setPlayerToggle(db, player.id, 'checked_in', false);
         break;
       case 'paid':
-        setPlayerToggle(db, player.id, 'paid', true);
+        await setPlayerToggle(db, player.id, 'paid', true);
         break;
       case 'unpaid':
-        setPlayerToggle(db, player.id, 'paid', false);
+        await setPlayerToggle(db, player.id, 'paid', false);
         break;
       case 'drop':
-        setPlayerStatus(db, player.id, 'dropped');
+        await setPlayerStatus(db, player.id, 'dropped');
         flash(c, 'ok', `${player.name} was dropped and will be left out of future rounds.`);
         break;
       case 'reinstate':
-        setPlayerStatus(db, player.id, 'registered');
+        await setPlayerStatus(db, player.id, 'registered');
         flash(c, 'ok', `${player.name} is registered.`);
         break;
       case 'delete':
-        if (playerHasMatches(db, player.id)) {
-          flash(c, 'error', `${player.name} has already been paired, so they can only be dropped.`);
-        } else {
-          deletePlayer(db, player.id);
-          flash(c, 'ok', `${player.name} was deleted.`);
-        }
+        if (await deletePlayer(db, player.id)) flash(c, 'ok', `${player.name} was deleted.`);
+        else flash(c, 'error', `${player.name} has already been paired, so they can only be dropped.`);
         break;
       default:
         return c.text('Unknown action.', 400);

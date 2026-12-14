@@ -1,10 +1,13 @@
 # Warhammer Tournaments
 
-A small self-hosted site for running Warhammer tournaments. Players sign up and
-follow pairings and standings; the organiser pairs rounds and enters results
-from a password-protected area.
+A site for running Warhammer tournaments. Players sign up and follow pairings
+and standings; the organiser pairs rounds and enters results from a
+password-protected area.
 
 Supports **Warhammer 40,000**, **Age of Sigmar** and **Warcry**.
+
+Built to run on **Vercel** with a **Supabase** database. On your own computer
+it needs no database setup at all.
 
 ## What it does
 
@@ -24,39 +27,108 @@ Supports **Warhammer 40,000**, **Age of Sigmar** and **Warcry**.
 - Hide army lists until you choose to publish them
 - Drop players mid-event and download the player list as CSV
 
-## Run it locally
+## Run it on your computer
 
-Needs Node.js 22.18 or newer. There is no build step: Node runs the TypeScript
-directly.
+Needs Node.js 22.18 or newer.
 
 ```bash
 npm install
 ```
 
 ```bash
-npm run seed
-```
-
-```bash
 npm run dev
 ```
 
-Open <http://localhost:3000>. `npm run seed` is optional and adds two demo
-events. The organiser area is at `/admin`; if `ADMIN_PASSWORD` is not set, a
-random password is printed in the terminal each time the server starts.
+Open <http://localhost:3000>. The organiser area is at `/admin`.
 
-To keep a fixed password, copy `.env.example` to `.env` and fill it in.
+- **Password:** set `ADMIN_PASSWORD` in a `.env` file (copy `.env.example`). If
+  it is not set, a random password is printed in the terminal on each start.
+- **Database:** nothing to install. A built-in Postgres stores its data in the
+  `data` folder. Delete that folder to start from scratch.
+- **Demo events:** stop the server, then run `npm run seed` to add two example
+  events.
 
-## Configuration
+The local database can only be open in one program at a time, so stop the
+server before running `npm run seed`.
 
-| Variable         | Default                 | Purpose                                                            |
-| ---------------- | ----------------------- | ------------------------------------------------------------------ |
-| `ADMIN_PASSWORD` | random in development   | Password for `/admin`. Required when `NODE_ENV=production`.        |
-| `SESSION_SECRET` | random in development   | Signs the organiser's session cookie. Required in production.      |
-| `SITE_NAME`      | `Warhammer Tournaments` | Shown in the header and page titles.                               |
-| `DATABASE_PATH`  | `./data/tournaments.db` | SQLite database file. Created on first start.                      |
-| `PORT`           | `3000`                  | Port to listen on.                                                 |
-| `TRUST_PROXY`    | `0`                     | Set to `1` behind a reverse proxy so rate limits use the real client address. |
+## Put it online with Vercel and Supabase
+
+### 1. Put the code on GitHub
+
+Create an empty repository on GitHub (no README), then from this folder:
+
+```bash
+git remote add origin https://github.com/YOUR-NAME/warhammer-tournaments.git
+```
+
+```bash
+git push -u origin main
+```
+
+### 2. Import it into Vercel
+
+In Vercel choose **Add New > Project** and pick the repository. Leave the
+build settings alone: `vercel.json` already tells Vercel what to do.
+
+The first deployment will show "This site is not set up yet" until steps 3
+and 4 are done.
+
+### 3. Connect Supabase
+
+Either route works. Menu names may differ slightly from what is written here.
+
+- **From Vercel (simplest):** open the project's **Storage** tab, create a
+  **Supabase** database and connect it to the project. This adds a
+  `POSTGRES_URL` variable, which the site reads automatically.
+- **From an existing Supabase project:** press **Connect** in the Supabase
+  dashboard, copy the **Transaction pooler** connection string (port 6543) and
+  add it in Vercel as `DATABASE_URL`. Do not use the "Direct connection"
+  string: Vercel cannot reach it.
+
+### 4. Add the settings
+
+In Vercel under **Settings > Environment Variables** add:
+
+| Variable         | Value                                                         |
+| ---------------- | ------------------------------------------------------------- |
+| `ADMIN_PASSWORD` | The password you will use at `/admin`. Make it long.          |
+| `SESSION_SECRET` | A long random string. Keeps you logged in between visits.     |
+| `SITE_NAME`      | Optional. The name shown in the header.                       |
+
+Then **redeploy** so the new settings take effect. The site creates its own
+database tables the first time someone opens it.
+
+For the fastest pages, put the Vercel function and the Supabase project in the
+same region.
+
+### Good to know about Supabase
+
+- The tables live in a schema called `tournament`, not the default `public`
+  one. In Supabase's table editor, switch the schema dropdown to `tournament`
+  to see them.
+- That is deliberate. Supabase exposes the `public` schema through its web
+  API, and the players table holds email addresses. Keeping the tables in
+  their own schema, with row level security switched on, means only this site
+  can read them.
+- The connection to Supabase is always encrypted. To also verify the
+  database's identity, download the certificate from **Project Settings >
+  Database > SSL Configuration** in Supabase and paste its contents into a
+  `DATABASE_CA_CERT` variable in Vercel.
+- Back up from the Supabase dashboard, or with `pg_dump --schema=tournament`.
+
+## Settings
+
+| Variable           | Default                 | Purpose                                                        |
+| ------------------ | ----------------------- | -------------------------------------------------------------- |
+| `ADMIN_PASSWORD`   | random in development   | Password for `/admin`. Required in production.                 |
+| `SESSION_SECRET`   | random in development   | Signs the organiser's session cookie. Required in production.  |
+| `DATABASE_URL`     | built-in local database | Postgres connection string. Required in production. `POSTGRES_URL` is read as a fallback. |
+| `DATABASE_CA_CERT` | none                    | CA certificate (PEM) used to verify the database's identity.   |
+| `SITE_NAME`        | `Warhammer Tournaments` | Shown in the header and page titles.                           |
+| `LOCAL_DATA_DIR`   | `./data/pgdata`         | Where the built-in local database keeps its files.             |
+| `PORT`             | `3000`                  | Port for the local server.                                     |
+
+"Production" means `NODE_ENV=production`, which Vercel sets for you.
 
 ## Running an event
 
@@ -96,28 +168,6 @@ For an 8-player Swiss event, 3 rounds leaves at most one unbeaten player. With
 a random draw several players can finish unbeaten, so expect tiebreakers to
 decide the winner.
 
-## Deploying
-
-The app is one Node process plus one SQLite file, so it runs anywhere that
-gives you a persistent disk.
-
-**Render:** `render.yaml` describes a web service with a 1 GB disk. Create a
-Blueprint from this repository and set `ADMIN_PASSWORD` when asked. Persistent
-disks need a paid instance type.
-
-**Docker:**
-
-```bash
-docker build -t warhammer-tournaments .
-```
-
-```bash
-docker run -p 3000:3000 -v tournaments-data:/data -e ADMIN_PASSWORD=change-me -e SESSION_SECRET=change-me-too warhammer-tournaments
-```
-
-Back up by copying the database file (and its `-wal` companion) while the app
-is stopped, or with `sqlite3 tournaments.db ".backup backup.db"` while it runs.
-
 ## Development
 
 ```bash
@@ -128,17 +178,28 @@ npm test
 npm run typecheck
 ```
 
-| Path              | What lives there                                               |
-| ----------------- | -------------------------------------------------------------- |
-| `src/domain/`     | Swiss pairing and standings. Pure functions, no database.      |
-| `src/repo.ts`     | All SQL.                                                       |
-| `src/tournament.ts` | Ties the database to the pairing and standings logic.        |
-| `src/app.ts`      | Routes, form validation, login and security checks.            |
-| `src/views/`      | Pages, built with an auto-escaping `html` template tag.        |
-| `src/games.ts`    | Game systems and the faction suggestions for each.             |
-| `src/db.ts`       | Schema migrations.                                             |
-| `public/`         | Stylesheet, icon and the one small script.                     |
-| `test/`           | Unit tests for the rules and end-to-end tests of the site.     |
+Tests use an in-memory database. To run them against a real Postgres server
+instead, set `TEST_DATABASE_URL` (its `tournament` schema is emptied before
+every test, so never point it at a database you care about).
+
+| Path                | What lives there                                                |
+| ------------------- | --------------------------------------------------------------- |
+| `src/domain/`       | Swiss pairing and standings. Pure functions, no database.       |
+| `src/repo.ts`       | All SQL.                                                        |
+| `src/tournament.ts` | Ties the database to the pairing and standings logic.           |
+| `src/site.ts`       | Routes, form validation, login and security checks.             |
+| `src/views/`        | Pages, built with an auto-escaping `html` template tag.         |
+| `src/games.ts`      | Game systems and the faction suggestions for each.              |
+| `src/db.ts`         | Postgres connection and schema migrations.                      |
+| `src/local-db.ts`   | The built-in database used on your computer and in tests.       |
+| `src/serve.ts`      | Starts the site as a normal server (`npm run dev`).             |
+| `src/vercel.ts`     | Entry point on Vercel; `npm run build` bundles it to `index.mjs`. |
+| `public/static/`    | Stylesheet, icon and the one small script.                      |
+| `test/`             | Unit tests for the rules and end-to-end tests of the site.      |
+
+On Vercel, login and sign-up rate limits are counted per running instance
+rather than across the whole site, so treat them as a speed bump and choose a
+strong organiser password.
 
 ## Disclaimer
 

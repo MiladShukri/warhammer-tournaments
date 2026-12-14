@@ -3,16 +3,9 @@
  * `npm run seed`. Safe to run more than once; it skips if the demo exists.
  */
 import { loadConfig } from './config.ts';
-import { openDb } from './db.ts';
+import { openDb } from './local-db.ts';
 import { gameSystem } from './games.ts';
-import {
-  addPlayer,
-  createEvent,
-  getEventBySlug,
-  setEventFlag,
-  setMatchResult,
-  type EventRow,
-} from './repo.ts';
+import { addPlayer, createEvent, getEventBySlug, setEventFlag, setMatchResults } from './repo.ts';
 import { loadEventState, startNextRound } from './tournament.ts';
 
 const NAMES = [
@@ -33,16 +26,20 @@ function mulberry32(seed: number): () => number {
 }
 
 const config = loadConfig();
-const db = openDb(config.databasePath);
+if (config.production) {
+  throw new Error('Refusing to add demo data: NODE_ENV is "production".');
+}
+console.log(`Adding demo data to ${config.databaseUrl ? 'the Postgres database in DATABASE_URL' : `the local database in ${config.localDataDir}`}.`);
+const db = await openDb(config);
 const rng = mulberry32(40000);
 
-if (getEventBySlug(db, 'winter-muster-gt')) {
+if (await getEventBySlug(db, 'winter-muster-gt')) {
   console.log('Demo data is already there. Nothing to do.');
 } else {
   const inAMonth = new Date(Date.now() + 30 * 86_400_000).toISOString().slice(0, 10);
   const todayIso = new Date().toISOString().slice(0, 10);
 
-  const upcoming = createEvent(db, {
+  const upcoming = await createEvent(db, {
     name: 'Realmgate Rumble',
     game_system: 'aos',
     points_limit: 2000,
@@ -56,11 +53,11 @@ if (getEventBySlug(db, 'winter-muster-gt')) {
     bye_vp: 0,
     pairing_mode: 'swiss',
   });
-  setEventFlag(db, upcoming.id, 'published', true);
-  setEventFlag(db, upcoming.id, 'registration_open', true);
+  await setEventFlag(db, upcoming.id, 'published', true);
+  await setEventFlag(db, upcoming.id, 'registration_open', true);
   const aosFactions = gameSystem('aos')!.factions;
   for (const name of NAMES.slice(0, 5)) {
-    addPlayer(db, upcoming.id, {
+    await addPlayer(db, upcoming.id, {
       name,
       email: '',
       faction: aosFactions[Math.floor(rng() * aosFactions.length)],
@@ -69,7 +66,7 @@ if (getEventBySlug(db, 'winter-muster-gt')) {
     }, 'registered');
   }
 
-  const running: EventRow = createEvent(db, {
+  const running = await createEvent(db, {
     name: 'Winter Muster GT',
     game_system: '40k',
     points_limit: 2000,
@@ -83,12 +80,12 @@ if (getEventBySlug(db, 'winter-muster-gt')) {
     bye_vp: 0,
     pairing_mode: 'swiss',
   });
-  setEventFlag(db, running.id, 'published', true);
-  setEventFlag(db, running.id, 'lists_public', true);
+  await setEventFlag(db, running.id, 'published', true);
+  await setEventFlag(db, running.id, 'lists_public', true);
   const factions = gameSystem('40k')!.factions;
   for (const name of NAMES) {
     const faction = factions[Math.floor(rng() * factions.length)];
-    addPlayer(db, running.id, {
+    await addPlayer(db, running.id, {
       name,
       email: `${name.toLowerCase().replace(/[^a-z]+/g, '.')}@example.com`,
       faction,
@@ -99,16 +96,22 @@ if (getEventBySlug(db, 'winter-muster-gt')) {
 
   // Play two full rounds and leave the third half reported.
   for (let round = 1; round <= 3; round++) {
-    const result = startNextRound(db, loadEventState(db, running), rng);
+    const result = await startNextRound(db, running.id, rng);
     if (!result.ok) throw new Error(result.error);
-    const games = loadEventState(db, running).matches.filter(
+    const games = (await loadEventState(db, running)).matches.filter(
       (match) => match.round_number === round && match.player2_id !== null,
     );
-    games.forEach((match, index) => {
-      if (round === 3 && index % 2 === 1) return;
-      setMatchResult(db, match.id, 40 + Math.floor(rng() * 56), 40 + Math.floor(rng() * 56));
-    });
+    await setMatchResults(
+      db,
+      games
+        .filter((_, index) => !(round === 3 && index % 2 === 1))
+        .map((match) => ({
+          matchId: match.id,
+          p1Vp: 40 + Math.floor(rng() * 56),
+          p2Vp: 40 + Math.floor(rng() * 56),
+        })),
+    );
   }
   console.log('Added two demo events: Winter Muster GT and Realmgate Rumble.');
 }
-db.close();
+await db.close();

@@ -1,27 +1,30 @@
 {
   "name": "warhammer-tournaments",
   "version": "0.1.0",
-  "description": "Self-hosted site for running Warhammer tournaments: registration, Swiss pairings, results and standings.",
+  "description": "Site for running Warhammer tournaments: registration, Swiss pairings, results and standings. Runs on Vercel with Supabase.",
   "private": true,
   "type": "module",
   "engines": {
-    "node": ">=22.18"
+    "node": "22.x || 24.x"
   },
   "scripts": {
-    "start": "node --env-file-if-exists=.env src/server.ts",
-    "dev": "node --watch --env-file-if-exists=.env src/server.ts",
+    "dev": "node --watch --env-file-if-exists=.env src/serve.ts",
+    "start": "node --env-file-if-exists=.env src/serve.ts",
     "seed": "node --env-file-if-exists=.env src/seed.ts",
+    "build": "esbuild src/vercel.ts --bundle --platform=node --format=esm --target=node22 --packages=external --outfile=index.mjs",
     "test": "node --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.12",
-    "better-sqlite3": "^13.2.0",
-    "hono": "^5.0.3"
+    "hono": "^5.0.3",
+    "pg": "^8.23.1"
   },
   "devDependencies": {
-    "@types/better-sqlite3": "^9.6.0",
+    "@electric-sql/pglite": "^0.6.3",
     "@types/node": "^22.20.8",
+    "@types/pg": "^8.23.1",
+    "esbuild": "^0.28.2",
     "typescript": "^7.0.2"
   }
 }

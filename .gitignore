@@ -1,4 +1,10 @@
 node_modules/
 data/
 .env
+.env.*
+!.env.example
 *.log
+
+# Built for Vercel by `npm run build`
+/index.mjs
+.vercel/
