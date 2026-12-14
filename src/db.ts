@@ -92,6 +92,13 @@ const MIGRATIONS: string[] = [
   ALTER TABLE ${SCHEMA}.rounds ENABLE ROW LEVEL SECURITY;
   ALTER TABLE ${SCHEMA}.matches ENABLE ROW LEVEL SECURITY;
   `,
+  `
+  -- Each player's private edit link. Only a hash is stored, so reading the
+  -- database does not reveal anyone's link.
+  ALTER TABLE ${SCHEMA}.players ADD COLUMN edit_token_hash text;
+  CREATE UNIQUE INDEX players_edit_token ON ${SCHEMA}.players (edit_token_hash)
+    WHERE edit_token_hash IS NOT NULL;
+  `,
 ];
 
 /** Brings the schema up to date. Safe to run from several processes at once. */

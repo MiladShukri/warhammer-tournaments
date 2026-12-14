@@ -169,25 +169,18 @@ function playerLink(event: EventRow, player: PlayerRow | undefined): HtmlValue {
   return html`<a href="/events/${event.slug}/players/${player.id}">${player.name}</a>`;
 }
 
-export function playersPage(state: EventState, isAdmin: boolean, justRegistered: PlayerRow | null): SafeHtml {
+export function playersPage(state: EventState, isAdmin: boolean): SafeHtml {
   const { event, players } = state;
   const entrants = players.filter((player) => player.status !== 'waitlist');
   const waiting = players
     .filter((player) => player.status === 'waitlist')
     .sort((a, b) => a.id - b.id);
 
-  const notice = justRegistered
-    ? justRegistered.status === 'waitlist'
-      ? html`<p class="flash flash--ok" role="status">Thanks, ${justRegistered.name}. The event is full, so you are on the waiting list. The organiser will be in touch if a place opens up.</p>`
-      : html`<p class="flash flash--ok" role="status">You're in, ${justRegistered.name}. See you at the tables.</p>`
-    : '';
-
   return eventFrame(
     state,
     'players',
     isAdmin,
-    html`${notice}
-    ${entrants.length === 0
+    html`${entrants.length === 0
       ? html`<p class="empty">Nobody has registered yet.${
           event.registration_open
             ? html` <a href="/events/${event.slug}/register">Be the first.</a>`
@@ -422,15 +415,22 @@ export function standingsPage(state: EventState, isAdmin: boolean): SafeHtml {
 
 export const EMPTY_PLAYER: PlayerInput = { name: '', email: '', faction: '', club: '', army_list: '' };
 
-/** The fields shared by public registration and the organiser's player forms. */
-export function playerFields(event: EventRow, values: PlayerInput, errors: FormErrors, opts: { emailHint: string }): SafeHtml {
+/** The fields shared by public registration, a player's own entry and the organiser's forms. */
+export function playerFields(
+  event: EventRow,
+  values: PlayerInput,
+  errors: FormErrors,
+  opts: { emailHint: string; listHint?: string; withName?: boolean },
+): SafeHtml {
   const factions = gameSystem(event.game_system)?.factions ?? [];
-  return html`${inputField('Name', 'name', values.name, {
-      required: true,
-      maxlength: 80,
-      autocomplete: 'name',
-      error: errors.name,
-    })}
+  return html`${opts.withName === false
+      ? ''
+      : inputField('Name', 'name', values.name, {
+          required: true,
+          maxlength: 80,
+          autocomplete: 'name',
+          error: errors.name,
+        })}
     ${inputField('Email', 'email', values.email, {
       type: 'email',
       maxlength: 200,
@@ -451,7 +451,7 @@ export function playerFields(event: EventRow, values: PlayerInput, errors: FormE
       rows: 12,
       mono: true,
       maxlength: 20000,
-      hint: 'Paste the text export from your list builder.',
+      hint: opts.listHint ?? 'Paste the text export from your list builder.',
       error: errors.army_list,
     })}`;
 }
@@ -476,6 +476,7 @@ export function registerPage(
     <form class="form" method="post" action="/events/${event.slug}/register" novalidate>
       ${playerFields(event, values, errors, {
         emailHint: 'Only the organiser sees this. Used to contact you about the event.',
+        listHint: `Paste the text export from your list builder. You can add or change it later with the private link you get after registering, until entries lock on ${formatDateRange(event.start_date, null)}.`,
       })}
       <div class="hp" aria-hidden="true">
         <label for="website">Leave this field empty</label>
@@ -483,6 +484,68 @@ export function registerPage(
       </div>
       <p><button class="button button--primary" type="submit">${full ? 'Join the waiting list' : 'Register'}</button></p>
     </form>`,
+  );
+}
+
+/**
+ * A player's own entry, reached through their private link. Shown straight
+ * after registering and whenever they come back to change their list.
+ */
+export function entryPage(
+  state: EventState,
+  player: PlayerRow,
+  values: PlayerInput,
+  errors: FormErrors,
+  opts: { link: string; justRegistered: boolean; lock: string | null },
+  isAdmin: boolean,
+): SafeHtml {
+  const { event } = state;
+  const deadline = formatDateRange(event.start_date, null);
+  const welcome = !opts.justRegistered
+    ? ''
+    : player.status === 'waitlist'
+      ? html`<p class="flash flash--ok" role="status">Thanks, ${player.name}. The event is full, so you are on the waiting list. The organiser will be in touch if a place opens up.</p>`
+      : html`<p class="flash flash--ok" role="status">You're in, ${player.name}. See you at the tables.</p>`;
+
+  return eventFrame(
+    state,
+    null,
+    isAdmin,
+    html`${welcome}
+    <h2>Your entry</h2>
+    <div class="panel keep-link">
+      <p><strong>Keep this link.</strong> It is your private way back to this page${
+        opts.lock ? '' : html`, where you can update your details and army list until entries lock on ${deadline}`
+      }. Anyone who has it can change your entry, so do not share it.</p>
+      <label class="visually-hidden" for="entry-link">Your private link</label>
+      <input id="entry-link" type="text" readonly value="${opts.link}" data-select-on-focus>
+    </div>
+    ${opts.lock
+      ? html`<p class="flash" role="status">${opts.lock} Contact the organiser if something needs fixing.</p>
+          <dl class="facts">
+            <div><dt>Name</dt><dd>${player.name}</dd></div>
+            <div><dt>Faction</dt><dd>${player.faction || '—'}</dd></div>
+            <div><dt>Club or team</dt><dd>${player.club || '—'}</dd></div>
+          </dl>
+          <h3>Army list</h3>
+          ${player.army_list
+            ? html`<pre class="army-list">${player.army_list}</pre>`
+            : html`<p class="muted">No list submitted.</p>`}`
+      : html`${Object.keys(errors).length > 0
+            ? html`<p class="flash flash--error" role="alert">Please fix the highlighted fields.</p>`
+            : ''}
+          <form class="form" method="post" action="" novalidate>
+            <div class="field">
+              <span class="field__label">Name</span>
+              <span>${player.name} <span class="muted small">(ask the organiser to change this)</span></span>
+            </div>
+            ${playerFields(event, values, errors, {
+              withName: false,
+              emailHint: 'Only the organiser sees this. Used to contact you about the event.',
+              listHint: `Paste the text export from your list builder. You can change it until entries lock on ${deadline}.`,
+            })}
+            <p><button class="button button--primary" type="submit">Save changes</button></p>
+          </form>`}`,
   );
 }
 

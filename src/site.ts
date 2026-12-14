@@ -2,7 +2,15 @@ import { Hono, type Context, type MiddlewareHandler } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { secureHeaders } from 'hono/secure-headers';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
-import { endSession, hasSession, passwordMatches, RateLimiter, startSession } from './auth.ts';
+import {
+  endSession,
+  hashEditToken,
+  hasSession,
+  newEditToken,
+  passwordMatches,
+  RateLimiter,
+  startSession,
+} from './auth.ts';
 import type { Config } from './config.ts';
 import { isUniqueViolation, type Db } from './db.ts';
 import { GAME_SYSTEMS, gameSystem } from './games.ts';
@@ -16,16 +24,19 @@ import {
   getEvent,
   getEventBySlug,
   getPlayer,
+  getPlayerByEditToken,
   listEvents,
   listPlayers,
   playerHasMatches,
   playerNameTaken,
   setEventFlag,
   setMatchResults,
+  setPlayerEditToken,
   setPlayerStatus,
   setPlayerToggle,
   updateEvent,
   updatePlayer,
+  updatePlayerEntry,
   type EventFlag,
   type EventInput,
   type EventRow,
@@ -33,7 +44,7 @@ import {
   type PlayerInput,
   type PlayerStatus,
 } from './repo.ts';
-import { loadEventState, registerPlayer, startNextRound } from './tournament.ts';
+import { entryLockReason, loadEventState, registerPlayer, startNextRound } from './tournament.ts';
 import {
   adminHomePage,
   eventAdminPage,
@@ -43,9 +54,10 @@ import {
   type EventFormValues,
 } from './views/admin.ts';
 import type { HtmlValue } from './views/html.ts';
-import { layout } from './views/layout.ts';
+import { layout, today } from './views/layout.ts';
 import {
   EMPTY_PLAYER,
+  entryPage,
   errorPage,
   eventOverviewPage,
   homePage,
@@ -126,6 +138,17 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
 
   const adminEvent = (c: Ctx): Promise<EventRow | undefined> => getEvent(db, Number(c.req.param('id')));
 
+  /** This site's address as visitors see it, for building links to hand out. */
+  const siteOrigin = (c: Ctx): string => {
+    const url = new URL(c.req.url);
+    const forwarded = config.trustProxy ? c.req.header('x-forwarded-proto')?.split(',')[0]?.trim() : undefined;
+    const protocol = forwarded === 'https' || forwarded === 'http' ? forwarded : url.protocol.replace(':', '');
+    return `${protocol}://${c.req.header('host') ?? url.host}`;
+  };
+
+  const entryLink = (c: Ctx, event: EventRow, token: string): string =>
+    `${siteOrigin(c)}/events/${event.slug}/entry/${token}`;
+
   // --------------------------------------------------------- middleware
 
   app.use(
@@ -196,9 +219,7 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
   app.get('/events/:slug/players', async (c) => {
     const event = await visibleEvent(c);
     if (!event) return notFound(c);
-    const state = await loadEventState(db, event);
-    const welcomed = state.playersById.get(Number(c.req.query('welcome'))) ?? null;
-    return page(c, `Players · ${event.name}`, playersPage(state, c.get('isAdmin'), welcomed));
+    return page(c, `Players · ${event.name}`, playersPage(await loadEventState(db, event), c.get('isAdmin')));
   });
 
   app.get('/events/:slug/players/:playerId{[0-9]+}', async (c) => {
@@ -278,7 +299,49 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
     }
     if (!result.ok) return closed();
     registrationLimiter.record(key);
-    return c.redirect(`/events/${event.slug}/players?welcome=${result.player.id}`, 303);
+    return c.redirect(`/events/${event.slug}/entry/${result.editToken}?new=1`, 303);
+  });
+
+  // ------------------------------------------- a player's own entry page
+
+  const ownEntry = async (c: Ctx) => {
+    const event = await visibleEvent(c);
+    const token = c.req.param('token') ?? '';
+    if (!event || !token) return undefined;
+    const player = await getPlayerByEditToken(db, hashEditToken(token));
+    if (!player || player.event_id !== event.id) return undefined;
+    // The address is a secret: keep it out of caches and search engines.
+    c.header('Cache-Control', 'no-store');
+    c.header('X-Robots-Tag', 'noindex');
+    const state = await loadEventState(db, event);
+    const lock = entryLockReason(event, state.rounds.length, player, today());
+    return { event, player, state, lock, link: entryLink(c, event, token) };
+  };
+
+  app.get('/events/:slug/entry/:token', async (c) => {
+    const found = await ownEntry(c);
+    if (!found) return notFound(c);
+    const { event, player, state, lock, link } = found;
+    const justRegistered = c.req.query('new') === '1';
+    return page(c, `Your entry · ${event.name}`, entryPage(state, player, player, {}, { link, justRegistered, lock }, c.get('isAdmin')));
+  });
+
+  app.post('/events/:slug/entry/:token', async (c) => {
+    const found = await ownEntry(c);
+    if (!found) return notFound(c);
+    const { event, player, state, lock, link } = found;
+    const title = `Your entry · ${event.name}`;
+    const opts = { link, justRegistered: false, lock };
+    if (lock) return page(c, title, entryPage(state, player, player, {}, opts, c.get('isAdmin')), 409);
+
+    // The name is not theirs to change, so it is taken from the record, not the form.
+    const { input, errors } = validatePlayer({ ...(await readForm(c)), name: player.name });
+    if (Object.keys(errors).length > 0) {
+      return page(c, title, entryPage(state, player, input, errors, opts, c.get('isAdmin')), 422);
+    }
+    await updatePlayerEntry(db, player.id, input);
+    flash(c, 'ok', 'Your changes are saved.');
+    return c.redirect(new URL(link).pathname, 303);
   });
 
   // ---------------------------------------------------- organiser login
@@ -545,6 +608,20 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
     }
     flash(c, 'ok', `${input.name} was updated.`);
     return c.redirect(`/admin/events/${event.id}#players-heading`, 303);
+  });
+
+  app.post('/admin/events/:id{[0-9]+}/players/:playerId{[0-9]+}/link', async (c) => {
+    const found = await adminPlayer(c);
+    if (!found) return notFound(c);
+    const { event, player } = found;
+    const { token, hash } = newEditToken();
+    await setPlayerEditToken(db, player.id, hash);
+    c.header('Cache-Control', 'no-store');
+    return page(
+      c,
+      `Edit ${player.name}`,
+      playerEditPage(event, { ...player, edit_token_hash: hash }, player, {}, entryLink(c, event, token)),
+    );
   });
 
   app.post('/admin/events/:id{[0-9]+}/players/:playerId{[0-9]+}/action', async (c) => {

@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Context } from 'hono';
 import { deleteCookie, getSignedCookie, setSignedCookie } from 'hono/cookie';
 import type { Config } from './config.ts';
@@ -33,6 +33,20 @@ export async function hasSession(c: Context, config: Config): Promise<boolean> {
   if (!value) return false;
   const expires = Number(value);
   return Number.isFinite(expires) && expires > Date.now() / 1000;
+}
+
+export function hashEditToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+/**
+ * A new private edit link token for a player. The token goes in the link;
+ * only its hash is stored. It is long and random enough that it cannot be
+ * guessed, so it needs no rate limiting.
+ */
+export function newEditToken(): { token: string; hash: string } {
+  const token = randomBytes(24).toString('base64url');
+  return { token, hash: hashEditToken(token) };
 }
 
 /** Fixed-window counter used to slow down password guessing. */

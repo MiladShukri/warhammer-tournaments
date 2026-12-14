@@ -15,6 +15,7 @@ it needs no database setup at all.
 
 - Event pages with date, location, army size and description
 - Online registration with faction, club and army list, and a waiting list once the event is full
+- A private link to update their own details and army list until the event's start day
 - Pairings for every round, with table numbers and scores
 - Live standings and a page per player showing their games and list
 
@@ -142,6 +143,20 @@ same region.
 
 Made a mistake? Results can be corrected at any time, and the most recent
 round can be deleted and paired again.
+
+### Players editing their own entry
+
+Players have no accounts. Instead, registering takes them to a private page
+whose link they keep. With it they can change their email, faction, club and
+army list. They cannot change their name.
+
+Entries lock at the start of the event's start date (midnight UTC), or as soon
+as round 1 is paired or the player is dropped, whichever comes first. After
+that only the organiser can make changes.
+
+If a player loses their link, or you added them yourself, open the player in
+the organiser area and press **Create a new edit link**, then send it to them.
+The link is shown once and replaces any earlier one.
 
 ## Pairing and scoring rules
 

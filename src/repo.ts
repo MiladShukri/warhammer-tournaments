@@ -35,6 +35,8 @@ export interface PlayerRow {
   status: PlayerStatus;
   checked_in: boolean;
   paid: boolean;
+  /** Hash of the player's private edit link token, if they have one. */
+  edit_token_hash: string | null;
 }
 
 export interface RoundRow {
@@ -223,14 +225,36 @@ export async function addPlayer(
   eventId: number,
   input: PlayerInput,
   status: PlayerStatus,
+  editTokenHash: string | null = null,
 ): Promise<PlayerRow> {
   const rows = await q.query<PlayerRow>(
-    `INSERT INTO ${PLAYERS} (event_id, name, email, faction, club, army_list, status)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+    `INSERT INTO ${PLAYERS} (event_id, name, email, faction, club, army_list, status, edit_token_hash)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      RETURNING *`,
-    [eventId, input.name, input.email, input.faction, input.club, input.army_list, status],
+    [eventId, input.name, input.email, input.faction, input.club, input.army_list, status, editTokenHash],
   );
   return rows[0];
+}
+
+export async function getPlayerByEditToken(q: Queryable, tokenHash: string): Promise<PlayerRow | undefined> {
+  return (await q.query<PlayerRow>(`SELECT * FROM ${PLAYERS} WHERE edit_token_hash = $1`, [tokenHash]))[0];
+}
+
+/** Replaces the player's edit link. Any link issued before stops working. */
+export async function setPlayerEditToken(q: Queryable, id: number, tokenHash: string): Promise<void> {
+  await q.query(`UPDATE ${PLAYERS} SET edit_token_hash = $1 WHERE id = $2`, [tokenHash, id]);
+}
+
+/** What players may change about their own entry. Not their name or status. */
+export async function updatePlayerEntry(
+  q: Queryable,
+  id: number,
+  entry: Omit<PlayerInput, 'name'>,
+): Promise<void> {
+  await q.query(
+    `UPDATE ${PLAYERS} SET email = $1, faction = $2, club = $3, army_list = $4 WHERE id = $5`,
+    [entry.email, entry.faction, entry.club, entry.army_list, id],
+  );
 }
 
 export async function updatePlayer(

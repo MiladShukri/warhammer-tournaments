@@ -1,3 +1,4 @@
+import { newEditToken } from './auth.ts';
 import type { Db, Queryable } from './db.ts';
 import { pairRound } from './domain/pairing.ts';
 import { computeStandings, isReported, type Game, type Standing } from './domain/standings.ts';
@@ -64,6 +65,26 @@ export function nextRoundBlocker(state: EventState): string | null {
   return null;
 }
 
+/**
+ * Why a player can no longer change their own entry, or null while they can.
+ * Entries lock when the event's start day arrives (by UTC date), when the
+ * first round is paired, or when the player is dropped, whichever is first.
+ *
+ * @param today today's date as YYYY-MM-DD
+ */
+export function entryLockReason(
+  event: EventRow,
+  roundCount: number,
+  player: PlayerRow,
+  today: string,
+): string | null {
+  if (player.status === 'dropped') return 'You have been dropped from this event, so your entry can no longer be changed.';
+  if (event.finished) return 'This event has finished, so entries can no longer be changed.';
+  if (roundCount > 0) return 'The event is under way, so entries can no longer be changed.';
+  if (today >= event.start_date) return 'Entries locked on the day the event started.';
+  return null;
+}
+
 export type StartRoundResult = { ok: true; round: number } | { ok: false; error: string };
 
 /**
@@ -93,19 +114,25 @@ export function startNextRound(db: Db, eventId: number, rng?: () => number): Pro
   });
 }
 
-export type RegisterResult = { ok: true; player: PlayerRow } | { ok: false; reason: 'closed' };
+export type RegisterResult =
+  | { ok: true; player: PlayerRow; editToken: string }
+  | { ok: false; reason: 'closed' };
 
 /**
  * Public sign-up. Takes a place if one is free, otherwise joins the waiting
  * list. The event is locked while this runs so two people signing up at the
  * same moment cannot both take the last place.
+ *
+ * Returns the token for the player's private edit link, which is the only
+ * time it is available: just its hash is stored.
  */
 export function registerPlayer(db: Db, eventId: number, input: PlayerInput): Promise<RegisterResult> {
   return db.transaction(async (tx): Promise<RegisterResult> => {
     const event = await lockEvent(tx, eventId);
     if (!event || !event.registration_open) return { ok: false, reason: 'closed' };
     const full = event.capacity !== null && (await countPlayers(tx, event.id, 'registered')) >= event.capacity;
-    const player = await addPlayer(tx, event.id, input, full ? 'waitlist' : 'registered');
-    return { ok: true, player };
+    const { token, hash } = newEditToken();
+    const player = await addPlayer(tx, event.id, input, full ? 'waitlist' : 'registered', hash);
+    return { ok: true, player, editToken: token };
   });
 }

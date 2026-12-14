@@ -126,7 +126,7 @@ a:hover { color: var(--text); }
 .form { display: grid; gap: 1.1rem; max-width: 36rem; }
 .form > p { margin: 0; }
 .field { display: grid; gap: 0.3rem; align-content: start; }
-.field label { font-weight: 600; }
+.field label, .field__label { font-weight: 600; }
 .optional { color: var(--muted); font-weight: 400; }
 .field__hint { margin: 0; color: var(--muted); font-size: 0.875rem; }
 .field__error { margin: 0; color: var(--danger); font-size: 0.875rem; font-weight: 600; }
@@ -144,6 +144,9 @@ input, select, textarea {
 textarea { resize: vertical; }
 textarea.mono { font-family: var(--mono); font-size: 0.875rem; }
 .field--invalid input, .field--invalid select, .field--invalid textarea { border-color: var(--danger); }
+
+.keep-link { margin-bottom: 1.5rem; max-width: 46rem; }
+.keep-link input { font-family: var(--mono); font-size: 0.875rem; }
 
 /* Spam trap: present in the markup, never shown to people. */
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }

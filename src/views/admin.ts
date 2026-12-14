@@ -393,6 +393,8 @@ export function playerEditPage(
   player: PlayerRow,
   values: PlayerInput & { status: string },
   errors: FormErrors,
+  /** A link created just now. It cannot be shown again later. */
+  newEditLink: string | null = null,
 ): SafeHtml {
   return html`<section class="narrow">
     <p><a href="/admin/events/${event.id}">← ${event.name}</a></p>
@@ -413,6 +415,23 @@ export function playerEditPage(
         { hint: 'Dropped players keep their results but are left out of future rounds.', error: errors.status },
       )}
       <p><button class="button button--primary" type="submit">Save changes</button></p>
+    </form>
+
+    <h2 id="link-heading">Private edit link</h2>
+    <p class="muted">Players get a private link when they register, which lets them update their own details and army list until the event's start day. If ${player.name} has lost theirs, or was added by you, create a new one and send it to them.</p>
+    ${newEditLink
+      ? html`<div class="panel keep-link">
+          <p><strong>New link for ${player.name}.</strong> Copy it now: it will not be shown again. Any link they had before has stopped working.</p>
+          <label class="visually-hidden" for="entry-link">Private link</label>
+          <input id="entry-link" type="text" readonly value="${newEditLink}" data-select-on-focus>
+        </div>`
+      : ''}
+    <form method="post" action="/admin/events/${event.id}/players/${player.id}/link"${
+      player.edit_token_hash && !newEditLink
+        ? html` data-confirm="Create a new link for ${player.name}? Their current link will stop working."`
+        : ''
+    }>
+      <button class="button" type="submit">${newEditLink ? 'Create another link' : 'Create a new edit link'}</button>
     </form>
   </section>`;
 }

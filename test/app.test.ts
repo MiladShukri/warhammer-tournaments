@@ -65,12 +65,14 @@ async function login(): Promise<string> {
   return cookie.split(';')[0];
 }
 
+const isoDate = (daysFromNow: number) => new Date(Date.now() + daysFromNow * 86_400_000).toISOString().slice(0, 10);
+
 const EVENT = {
   name: 'Winter Muster',
   game_system: '40k',
   points_limit: '2000',
   rounds_planned: '3',
-  start_date: '2027-01-16',
+  start_date: isoDate(30),
   end_date: '',
   location: 'Town Hall',
   capacity: '',
@@ -163,7 +165,7 @@ test('events with the same name get different links', async () => {
 
 test('an invalid event form is shown again with errors', async () => {
   const session = await login();
-  const response = await post('/admin/events', { ...EVENT, name: '', end_date: '2027-01-01' }, session);
+  const response = await post('/admin/events', { ...EVENT, name: '', end_date: '2000-01-01' }, session);
   assert.equal(response.status, 422);
   const body = await response.text();
   assert.match(body, /Give the event a name/);
@@ -182,10 +184,125 @@ test('players can register, and input is escaped', async () => {
     army_list: 'Boyz',
   });
   assert.equal(response.status, 303);
-  const roster = await (await get(response.headers.get('location')!)).text();
-  assert.match(roster, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
-  assert.doesNotMatch(roster, /<script>alert/);
+  for (const path of [response.headers.get('location')!, '/events/winter-muster/players']) {
+    const body = await (await get(path)).text();
+    assert.match(body, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/, path);
+    assert.doesNotMatch(body, /<script>alert/, path);
+  }
+  const roster = await (await get('/events/winter-muster/players')).text();
   assert.doesNotMatch(roster, /player@example\.com/, 'email stays private');
+});
+
+/** Registers a player and returns the path of their private entry page. */
+async function register(fields: Partial<typeof ENTRY> = {}): Promise<string> {
+  const response = await post('/events/winter-muster/register', { ...ENTRY, ...fields });
+  assert.equal(response.status, 303);
+  const location = response.headers.get('location')!;
+  assert.match(location, /^\/events\/winter-muster\/entry\/[\w-]{20,}\?new=1$/);
+  return location.replace('?new=1', '');
+}
+
+test('players can change their own entry with their private link', async () => {
+  const session = await login();
+  const id = await createEvent(session);
+  await publish(session, id);
+  const entry = await register({ army_list: 'First draft' });
+
+  const welcome = await get(`${entry}?new=1`);
+  assert.equal(welcome.status, 200);
+  assert.equal(welcome.headers.get('cache-control'), 'no-store');
+  const page = await welcome.text();
+  assert.match(page, /You're in, Ada/);
+  assert.match(page, new RegExp(`value="http://localhost${entry}"`), 'shows the link to keep');
+  assert.match(page, /First draft/);
+
+  const saved = await post(entry, { email: 'ada@example.com', faction: 'Orks', club: 'Dice Goblins', army_list: 'Final list', name: 'Someone Else' });
+  assert.equal(saved.status, 303);
+  assert.equal(saved.headers.get('location'), entry);
+  const [player] = await listPlayers(db, id);
+  assert.deepEqual(
+    [player.name, player.email, player.faction, player.club, player.army_list],
+    ['Ada', 'ada@example.com', 'Orks', 'Dice Goblins', 'Final list'],
+    'everything but the name can be changed',
+  );
+  assert.equal(player.status, 'registered');
+
+  assert.equal((await post(entry, { email: 'not-an-email', faction: '', club: '', army_list: '' })).status, 422);
+  assert.equal((await listPlayers(db, id))[0].army_list, 'Final list');
+});
+
+test('a private link only opens its own entry', async () => {
+  const session = await login();
+  await publish(session, await createEvent(session));
+  const other = await createEvent(session, { name: 'Other Event' });
+  await publish(session, other);
+  const entry = await register();
+  const token = entry.split('/').pop()!;
+
+  assert.equal((await get('/events/winter-muster/entry/not-a-real-token')).status, 404);
+  assert.equal((await post('/events/winter-muster/entry/not-a-real-token', { army_list: 'x' })).status, 404);
+  assert.equal((await get(`/events/other-event/entry/${token}`)).status, 404);
+  const [player] = await listPlayers(db, (await event()).id);
+  assert.notEqual(player.edit_token_hash, token, 'only a hash of the link is stored');
+  assert.doesNotMatch(await (await get('/events/winter-muster/players')).text(), new RegExp(token));
+});
+
+test('entries lock on the start day, when play begins, and when a player is dropped', async () => {
+  const session = await login();
+  const change = { email: '', faction: '', club: '', army_list: 'Sneaky late change' };
+  const list = async (id: number) => (await listPlayers(db, id)).find((player) => player.name === 'Ada')!.army_list;
+
+  // Starts today: already locked.
+  const today = await createEvent(session, { start_date: isoDate(0) });
+  await publish(session, today);
+  let entry = await register();
+  assert.equal((await post(entry, change)).status, 409);
+  assert.match(await (await get(entry)).text(), /Entries locked on the day the event started/);
+  assert.equal(await list(today), '');
+  await post(`/admin/events/${today}/delete`, {}, session);
+
+  // Starts tomorrow: open until round one is paired.
+  const soon = await createEvent(session, { start_date: isoDate(1) });
+  await publish(session, soon);
+  entry = await register();
+  await register({ name: 'Bo' });
+  assert.equal((await post(entry, { ...change, army_list: 'In time' })).status, 303);
+  await post(`/admin/events/${soon}/rounds`, {}, session);
+  assert.equal((await post(entry, change)).status, 409);
+  assert.equal(await list(soon), 'In time');
+  await post(`/admin/events/${soon}/delete`, {}, session);
+
+  // Dropped players cannot edit either.
+  const later = await createEvent(session);
+  await publish(session, later);
+  entry = await register();
+  const ada = (await listPlayers(db, later))[0];
+  await post(`/admin/events/${later}/players/${ada.id}/action`, { action: 'drop' }, session);
+  assert.equal((await post(entry, change)).status, 409);
+});
+
+test('the organiser can issue a new link, which replaces the old one', async () => {
+  const session = await login();
+  const id = await createEvent(session);
+  await publish(session, id);
+  const oldEntry = await register();
+  const ada = (await listPlayers(db, id))[0];
+
+  assert.equal((await post(`/admin/events/${id}/players/${ada.id}/link`, {})).status, 303, 'needs a login');
+  const response = await post(`/admin/events/${id}/players/${ada.id}/link`, {}, session);
+  assert.equal(response.status, 200);
+  const newEntry = (await response.text()).match(/value="http:\/\/localhost(\/events\/winter-muster\/entry\/[\w-]+)"/)?.[1];
+  assert.ok(newEntry, 'the new link is shown to the organiser');
+  assert.notEqual(newEntry, oldEntry);
+
+  assert.equal((await get(oldEntry)).status, 404, 'the old link stops working');
+  assert.equal((await get(newEntry)).status, 200);
+
+  // Players the organiser added by hand start with no link and can be given one.
+  await post(`/admin/events/${id}/players`, { name: 'Bo', email: '', faction: '', club: '', army_list: '' }, session);
+  const bo = (await listPlayers(db, id)).find((player) => player.name === 'Bo')!;
+  assert.equal(bo.edit_token_hash, null);
+  assert.equal((await post(`/admin/events/${id}/players/${bo.id}/link`, {}, session)).status, 200);
 });
 
 test('registration rejects duplicates, bad input and closed events', async () => {
