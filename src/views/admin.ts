@@ -424,6 +424,7 @@ export function playerEditPage(
           <p><strong>New link for ${player.name}.</strong> Copy it now: it will not be shown again. Any link they had before has stopped working.</p>
           <label class="visually-hidden" for="entry-link">Private link</label>
           <input id="entry-link" type="text" readonly value="${newEditLink}" data-select-on-focus>
+          ${event.published ? '' : html`<p class="muted">This event is still a draft, so the link will only work once you publish it.</p>`}
         </div>`
       : ''}
     <form method="post" action="/admin/events/${event.id}/players/${player.id}/link"${

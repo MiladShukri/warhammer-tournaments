@@ -270,6 +270,12 @@ test('entries lock on the start day, when play begins, and when a player is drop
   await post(`/admin/events/${soon}/rounds`, {}, session);
   assert.equal((await post(entry, change)).status, 409);
   assert.equal(await list(soon), 'In time');
+
+  // The organiser is never locked out, even once play has begun.
+  const paired = (await listPlayers(db, soon)).find((player) => player.name === 'Ada')!;
+  const fixed = await post(`/admin/events/${soon}/players/${paired.id}`, { name: 'Ada', email: '', faction: '', club: '', army_list: 'Organiser fix', status: 'registered' }, session);
+  assert.equal(fixed.status, 303);
+  assert.equal(await list(soon), 'Organiser fix');
   await post(`/admin/events/${soon}/delete`, {}, session);
 
   // Dropped players cannot edit either.
