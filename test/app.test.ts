@@ -143,6 +143,17 @@ test('static files are served from the public folder', async () => {
   assert.match(response.headers.get('content-type') ?? '', /text\/css/);
 });
 
+test('the home page advertises the show match with its poster', async () => {
+  const home = await (await get('/')).text();
+  assert.match(home, /Show match/);
+  assert.match(home, /Kieran <span class="show-match__vs">vs<\/span> Ryan/);
+  assert.match(home, /src="\/static\/show-match\.webp"/);
+
+  const poster = await get('/static/show-match.webp');
+  assert.equal(poster.status, 200);
+  assert.match(poster.headers.get('content-type') ?? '', /image\/webp/);
+});
+
 test('pages never pair with a stylesheet or script cached from an older release', async () => {
   // Each release gives the files a new address...
   const home = await (await get('/')).text();

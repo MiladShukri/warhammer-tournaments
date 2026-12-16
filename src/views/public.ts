@@ -45,6 +45,19 @@ function eventCard(event: EventRow, href: string): SafeHtml {
   </li>`;
 }
 
+/** The poster for the headline game, shown on the home page. */
+function showMatch(): SafeHtml {
+  return html`<section class="show-match" aria-labelledby="show-match-heading">
+      <img class="show-match__photo" src="/static/show-match.webp" width="1534" height="1025"
+        alt="Kieran and Ryan as boxers in a floodlit ring, one swinging a punch as the other leans back out of reach.">
+      <div class="show-match__text">
+        <p class="show-match__label">Show match</p>
+        <h2 id="show-match-heading" class="show-match__title">Kieran <span class="show-match__vs">vs</span> Ryan</h2>
+        <p class="show-match__line">The main event. No gloves, just dice.</p>
+      </div>
+    </section>`;
+}
+
 export function homePage(siteName: string, events: EventRow[], festive = false): SafeHtml {
   const now = today();
   const isPast = (event: EventRow) =>
@@ -60,6 +73,7 @@ export function homePage(siteName: string, events: EventRow[], festive = false):
       </div>
       ${festive ? festiveDuo() : ''}
     </section>
+    ${showMatch()}
     <section aria-labelledby="current-heading">
       <h2 id="current-heading">Upcoming events</h2>
       ${current.length > 0
