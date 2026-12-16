@@ -7,6 +7,7 @@ import { localExtras } from '../src/local.ts';
 import { getEventBySlug, listPlayers, setEventFlag } from '../src/repo.ts';
 import { createApp } from '../src/site.ts';
 import { loadEventState } from '../src/tournament.ts';
+import { isFestive } from '../src/views/festive.ts';
 
 /**
  * Runs against an in-memory embedded Postgres by default. Set
@@ -24,6 +25,7 @@ const config: Config = {
   production: false,
   trustProxy: false,
   assetVersion: 'v123',
+  festive: 'off',
 };
 
 const ORIGIN = 'http://localhost';
@@ -107,6 +109,32 @@ test('the home page loads with security headers', async () => {
   assert.match(response.headers.get('content-security-policy') ?? '', /default-src 'self'/);
   // Browsers only send a usable Origin header on form posts under this policy.
   assert.equal(response.headers.get('referrer-policy'), 'same-origin');
+});
+
+test('the Christmas decorations go up for December and come down after Twelfth Night', () => {
+  const on = (date: string) => isFestive('auto', new Date(`${date}T12:00:00Z`));
+  assert.deepEqual(
+    ['2026-11-30', '2026-12-01', '2026-12-25', '2026-12-31', '2027-01-06', '2027-01-07', '2027-07-01'].map(on),
+    [false, true, true, true, true, false, false],
+  );
+  assert.equal(isFestive('on', new Date('2027-07-01T12:00:00Z')), true);
+  assert.equal(isFestive('off', new Date('2026-12-25T12:00:00Z')), false);
+});
+
+test('decorations appear on every page when they are up, and nowhere when they are not', async () => {
+  const plain = await (await get('/')).text();
+  assert.doesNotMatch(plain, /festive/);
+
+  const decorated = createApp(db, { ...config, festive: 'on' }, localExtras());
+  for (const path of ['/', '/admin/login', '/no-such-page']) {
+    const body = await (await decorated.request(`${ORIGIN}${path}`)).text();
+    assert.match(body, /<body class="festive">/, path);
+    assert.match(body, /class="festive-scene"/, path);
+    assert.match(body, /class="fairy-lights"/, path);
+    // The site's security policy forbids inline styles, so the drawings must not use any.
+    assert.doesNotMatch(body, /\sstyle=/, path);
+  }
+  assert.match(await (await decorated.request(`${ORIGIN}/`)).text(), /Merry Christmas/);
 });
 
 test('static files are served from the public folder', async () => {

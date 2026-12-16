@@ -330,6 +330,7 @@
     const sparks = []; // a little burst when a ball is shown off
     let held = null; // the ball being shown off
     let watching = null; // the id of the player looking at this page, if they said
+    const festive = document.body.classList.contains('festive'); // balls become baubles
     let radius = 30;
     let mixing = false;
     let running = false;
@@ -458,6 +459,16 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(ball.label, 0, r * 0.04);
+      if (festive) {
+        // A bauble's cap and hanging loop, tumbling with the ball.
+        ctx.fillStyle = '#e7c257';
+        ctx.fillRect(-r * 0.24, -r * 1.1, r * 0.48, r * 0.22);
+        ctx.strokeStyle = '#e7c257';
+        ctx.lineWidth = Math.max(1, r * 0.08);
+        ctx.beginPath();
+        ctx.arc(0, -r * 1.2, r * 0.13, 0, Math.PI * 2);
+        ctx.stroke();
+      }
       ctx.restore();
 
       ctx.save();
@@ -531,6 +542,19 @@
       ctx.beginPath();
       ctx.arc(CX, CY, R + 4, 0, Math.PI * 2);
       ctx.fill();
+
+      if (festive) {
+        // Snow settled in the bottom of the bowl.
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(CX, CY, R, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.fillStyle = 'rgba(240, 244, 248, 0.85)';
+        ctx.beginPath();
+        ctx.ellipse(CX, CY + R * 1.02, R * 0.95, R * 0.3, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
 
       for (const ball of balls.values()) {
         drawBall(ball.x, ball.y, radius, ball, 1);

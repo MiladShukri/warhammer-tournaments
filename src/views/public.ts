@@ -2,6 +2,7 @@ import { isReported, type Standing } from '../domain/standings.ts';
 import { gameSystem, gameSystemName } from '../games.ts';
 import type { EventRow, MatchRow, PlayerInput, PlayerRow } from '../repo.ts';
 import { toGame, type EventState } from '../tournament.ts';
+import { festiveDuo } from './festive.ts';
 import { html, type HtmlValue, type SafeHtml } from './html.ts';
 import {
   formatDateRange,
@@ -44,7 +45,7 @@ function eventCard(event: EventRow, href: string): SafeHtml {
   </li>`;
 }
 
-export function homePage(siteName: string, events: EventRow[]): SafeHtml {
+export function homePage(siteName: string, events: EventRow[], festive = false): SafeHtml {
   const now = today();
   const isPast = (event: EventRow) =>
     Boolean(event.finished) || (event.end_date ?? event.start_date) < now;
@@ -52,8 +53,12 @@ export function homePage(siteName: string, events: EventRow[]): SafeHtml {
   const past = events.filter(isPast);
 
   return html`<section class="hero">
-      <h1>${siteName}</h1>
-      <p class="lead">Sign up for events, check your pairings and follow the standings round by round.</p>
+      <div>
+        <h1>${siteName}</h1>
+        <p class="lead">Sign up for events, check your pairings and follow the standings round by round.</p>
+        ${festive ? html`<p class="festive-greeting">Merry Christmas, and may your dice be kind.</p>` : ''}
+      </div>
+      ${festive ? festiveDuo() : ''}
     </section>
     <section aria-labelledby="current-heading">
       <h2 id="current-heading">Upcoming events</h2>

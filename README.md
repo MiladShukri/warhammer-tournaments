@@ -130,6 +130,7 @@ same region.
 | `SITE_NAME`        | `Warhammer Tournaments` | Shown in the header and page titles.                           |
 | `LOCAL_DATA_DIR`   | `./data/pgdata`         | Where the built-in local database keeps its files.             |
 | `PORT`             | `3000`                  | Port for the local server.                                     |
+| `FESTIVE`          | `auto`                  | Christmas decorations. `auto` shows them from 1 December to 6 January; `on` and `off` force them. |
 
 "Production" means `NODE_ENV=production`, which Vercel sets for you.
 

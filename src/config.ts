@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { FestiveMode } from './views/festive.ts';
 
 export interface Config {
   siteName: string;
@@ -18,6 +19,8 @@ export interface Config {
    * so a browser never pairs a new page with files it cached from an old one.
    */
   assetVersion: string;
+  /** Christmas decorations: `auto` puts them up from 1 December to 6 January. */
+  festive: FestiveMode;
 }
 
 /**
@@ -55,8 +58,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     throw new Error(`Invalid PORT: ${env.PORT}`);
   }
 
+  const festive = env.FESTIVE?.trim().toLowerCase();
+
   return {
     siteName: env.SITE_NAME?.trim() || 'Warhammer Tournaments',
+    festive: festive === 'on' || festive === 'off' ? festive : 'auto',
     port,
     databaseUrl,
     // Env var editors often turn newlines into the two characters "\n".

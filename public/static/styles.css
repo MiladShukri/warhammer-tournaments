@@ -324,3 +324,80 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 
 /* The bowl the names come out of. Drawn by draw.js; tap it to give it a shake. */
 .bowl { display: block; width: min(100%, 24rem); aspect-ratio: 400 / 440; height: auto; margin: 0 auto 1rem; cursor: pointer; touch-action: manipulation; }
+
+/* ------------------------------------------------------------ Christmas
+   Everything here hangs off body.festive, which the server sets from
+   1 December to 6 January (see FESTIVE in the README). */
+
+.hero { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem 2rem; }
+
+.festive { --border: #40362c; }
+.festive .site-header { border-bottom: 5px solid transparent; border-image: repeating-linear-gradient(135deg, #c62f2f 0 12px, #f6efe2 12px 24px) 5; }
+.festive .brand__mark { overflow: visible; }
+.festive h1 { text-shadow: 0 0 1.5rem rgba(231, 194, 87, 0.25); }
+.festive .tabs a[aria-current="page"] { border-bottom-color: #c62f2f; }
+.festive .badge--live { border-color: #c62f2f; color: #f08a80; }
+.festive-greeting { margin: 0; color: var(--accent-strong); font-family: var(--serif); font-size: 1.15rem; font-style: italic; }
+
+.fairy-lights { display: block; width: 100%; height: 30px; }
+.bulb { animation: twinkle 2.4s ease-in-out infinite; }
+.bulb--1 { animation-delay: 0.6s; }
+.bulb--2 { animation-delay: 1.2s; }
+.bulb--3 { animation-delay: 1.8s; }
+@keyframes twinkle {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
+/* Snow drifting down behind everything. Each layer is a tile of flakes that
+   moves by a whole number of its own tiles, so the loop has no visible seam. */
+.festive::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  pointer-events: none;
+  background-image:
+    radial-gradient(circle at 20% 15%, rgba(255, 255, 255, 0.7) 0 1.6px, transparent 2.2px),
+    radial-gradient(circle at 70% 55%, rgba(255, 255, 255, 0.55) 0 1.2px, transparent 1.8px),
+    radial-gradient(circle at 40% 85%, rgba(255, 255, 255, 0.6) 0 2px, transparent 2.6px),
+    radial-gradient(circle at 85% 20%, rgba(255, 255, 255, 0.45) 0 1px, transparent 1.6px),
+    radial-gradient(circle at 15% 60%, rgba(255, 255, 255, 0.5) 0 2.4px, transparent 3px),
+    radial-gradient(circle at 60% 30%, rgba(255, 255, 255, 0.4) 0 1.4px, transparent 2px);
+  background-size: 230px 230px, 230px 230px, 310px 310px, 310px 310px, 410px 410px, 170px 170px;
+  animation: snowfall 18s linear infinite;
+}
+@keyframes snowfall {
+  from { background-position: 0 0, 0 0, 0 0, 0 0, 0 0, 0 0; }
+  to { background-position: 230px 690px, -230px 460px, 310px 620px, 0 930px, -410px 820px, 170px 680px; }
+}
+
+.festive-scene { position: relative; margin-top: 2rem; overflow: hidden; }
+.festive-scene::after { content: ""; position: absolute; left: -5%; right: -5%; bottom: -2.2rem; height: 4.5rem; border-radius: 50%; background: linear-gradient(#f4f7fa, #c9d3dc); }
+.festive-scene__cast { position: relative; z-index: 1; display: flex; align-items: flex-end; justify-content: center; gap: clamp(0.25rem, 3vw, 2.5rem); padding-bottom: 0.9rem; }
+.festive-figure { flex: none; width: auto; height: 6.5rem; }
+.festive-figure--marine { height: 8rem; }
+.festive-figure--tree { height: 9.5rem; }
+.festive .site-footer { border-top: 0; background: #c9d3dc; color: #2d3640; }
+.festive .site-footer a { color: #7d171b; }
+.festive-duo { display: flex; align-items: flex-end; gap: 0.5rem; }
+.festive-duo .festive-figure--grot { height: 7rem; }
+.festive-duo .festive-figure--marine { height: 9rem; }
+
+@media (max-width: 40rem) {
+  .festive-scene__cast { gap: 0.4rem; }
+  .festive-figure { height: 4rem; }
+  .festive-figure--marine { height: 5rem; }
+  .festive-figure--tree { height: 6rem; }
+  .festive-duo .festive-figure--grot { height: 5rem; }
+  .festive-duo .festive-figure--marine { height: 6.4rem; }
+}
+@media (max-width: 23rem) {
+  .festive-scene__cast { gap: 0.25rem; }
+  .festive-scene .festive-figure { height: 3.2rem; }
+  .festive-scene .festive-figure--marine { height: 4rem; }
+  .festive-scene .festive-figure--tree { height: 4.8rem; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bulb, .festive::before { animation: none; }
+}

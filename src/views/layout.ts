@@ -1,9 +1,12 @@
+import { brandHat, fairyLights, festiveScene } from './festive.ts';
 import { html, type HtmlValue, type SafeHtml } from './html.ts';
 
 export interface PageContext {
   siteName: string;
   /** Appended to the addresses of the stylesheet and scripts; see `Config.assetVersion`. */
   assetVersion: string;
+  /** Whether the Christmas decorations are up. */
+  festive: boolean;
   isAdmin: boolean;
   /** One-off message shown at the top of the page after a redirect. */
   flash?: { kind: 'ok' | 'error'; text: string };
@@ -22,12 +25,12 @@ export function layout(ctx: PageContext, title: string, body: HtmlValue): SafeHt
   <script src="/static/app.js?v=${ctx.assetVersion}" defer></script>
   <script src="/static/draw.js?v=${ctx.assetVersion}" defer></script>
 </head>
-<body>
+<body${ctx.festive ? html` class="festive"` : ''}>
   <a class="skip-link" href="#main">Skip to content</a>
   <header class="site-header">
     <div class="wrap site-header__inner">
       <a class="brand" href="/">
-        <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 28 7v9c0 7-5 12-12 14C9 28 4 23 4 16V7z" fill="none" stroke="currentColor" stroke-width="2"/><path d="m10 11 12 12M22 11 10 23" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+        <svg class="brand__mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 2 28 7v9c0 7-5 12-12 14C9 28 4 23 4 16V7z" fill="none" stroke="currentColor" stroke-width="2"/><path d="m10 11 12 12M22 11 10 23" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>${ctx.festive ? brandHat() : ''}</svg>
         <span>${ctx.siteName}</span>
       </a>
       <nav class="site-nav" aria-label="Main">
@@ -39,12 +42,14 @@ export function layout(ctx: PageContext, title: string, body: HtmlValue): SafeHt
       </nav>
     </div>
   </header>
+  ${ctx.festive ? fairyLights() : ''}
   <main id="main" class="wrap">
     ${ctx.flash
       ? html`<p class="flash flash--${ctx.flash.kind}" role="status">${ctx.flash.text}</p>`
       : ''}
     ${body}
   </main>
+  ${ctx.festive ? festiveScene() : ''}
   <footer class="site-footer">
     <div class="wrap">
       <p>An unofficial, fan-run site. Not affiliated with or endorsed by Games Workshop. Warhammer and all associated names are trademarks of Games Workshop Limited.</p>
