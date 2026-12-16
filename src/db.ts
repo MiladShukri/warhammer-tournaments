@@ -104,6 +104,25 @@ const MIGRATIONS: string[] = [
   -- matches have been revealed so far; NULL means the whole round is public.
   ALTER TABLE ${SCHEMA}.rounds ADD COLUMN draw_revealed integer;
   `,
+  `
+  -- Unused. Kept so the step numbers match databases set up by earlier versions.
+  SELECT 1;
+  `,
+  `
+  -- Removes any table an earlier version of the site left in this schema.
+  -- From here on the schema holds exactly the tables created above.
+  DO $$
+  DECLARE leftover text;
+  BEGIN
+    FOR leftover IN
+      SELECT tablename FROM pg_tables
+      WHERE schemaname = '${SCHEMA}'
+        AND tablename NOT IN ('events', 'players', 'rounds', 'matches', 'schema_version')
+    LOOP
+      EXECUTE format('DROP TABLE ${SCHEMA}.%I', leftover);
+    END LOOP;
+  END $$;
+  `,
 ];
 
 /** Brings the schema up to date. Safe to run from several processes at once. */
