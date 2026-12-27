@@ -543,6 +543,125 @@ test('a full event: pair rounds, enter results, read the standings', async () =>
   assert.equal((await listPlayers(db, id)).length, 0);
 });
 
+const addByHand = (session: string, id: number, name: string) =>
+  post(`/admin/events/${id}/players`, { name, email: '', faction: '', club: '', army_list: '' }, session);
+
+/** The latest round as "A v B" lines in table order, with a bye shown as "A bye". */
+async function roundGames(): Promise<{ table: number | null; game: string; scores: (number | null)[] }[]> {
+  const state = await loadEventState(db, await event());
+  const name = (id: number) => state.playersById.get(id)!.name;
+  return state.matches
+    .filter((match) => match.round_number === state.rounds.length)
+    .map((match) => ({
+      table: match.table_number,
+      game: match.player2_id === null ? `${name(match.player1_id)} bye` : [name(match.player1_id), name(match.player2_id)].sort().join(' v '),
+      scores: [match.p1_vp, match.p2_vp],
+    }));
+}
+
+test('two players who join after round one is paired get a game against each other', async () => {
+  const session = await login();
+  const id = await createEvent(session);
+  await publish(session, id);
+  for (const name of ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Fay', 'Gus', 'Hal']) await addByHand(session, id, name);
+  await post(`/admin/events/${id}/rounds`, {}, session);
+  const before = await roundGames();
+  assert.equal(before.length, 4);
+
+  // One result is already in when the latecomers turn up.
+  const first = (await loadEventState(db, await event())).matches[0];
+  await post(`/admin/events/${id}/rounds/1/results`, { [`m${first.id}_p1`]: '60', [`m${first.id}_p2`]: '40' }, session);
+  const drawn = await roundGames();
+
+  // Nothing to do until someone new is added.
+  let page = await (await get(`/admin/events/${id}`, session)).text();
+  assert.doesNotMatch(page, /rounds\/late/);
+  await post(`/admin/events/${id}/rounds/late`, {}, session);
+  assert.equal((await roundGames()).length, 4);
+
+  await addByHand(session, id, 'Ivy');
+  await addByHand(session, id, 'Jon');
+  page = await (await get(`/admin/events/${id}`, session)).text();
+  assert.match(page, /<strong>Ivy and Jon<\/strong> have no game in round 1/);
+  assert.match(page, /Add them to round 1/);
+
+  assert.equal((await post(`/admin/events/${id}/rounds/late`, {}, session)).status, 303);
+  const after = await roundGames();
+  assert.deepEqual(after.slice(0, 4), drawn, 'the games already drawn, and the result entered, are untouched');
+  assert.deepEqual(after[4], { table: 5, game: 'Ivy v Jon', scores: [null, null] });
+
+  // Everyone can see the new table, and pressing again changes nothing.
+  assert.match(await (await get('/events/winter-muster/pairings')).text(), /Ivy[\s\S]*Jon|Jon[\s\S]*Ivy/);
+  page = await (await get(`/admin/events/${id}`, session)).text();
+  assert.doesNotMatch(page, /rounds\/late/);
+  await post(`/admin/events/${id}/rounds/late`, {}, session);
+  assert.equal((await roundGames()).length, 5);
+
+  // The round then finishes as normal and round two pairs all ten.
+  const state = await loadEventState(db, await event());
+  const scores: Record<string, string> = {};
+  for (const match of state.matches) Object.assign(scores, { [`m${match.id}_p1`]: '60', [`m${match.id}_p2`]: '40' });
+  await post(`/admin/events/${id}/rounds/1/results`, scores, session);
+  await post(`/admin/events/${id}/rounds`, {}, session);
+  const two = await roundGames();
+  assert.equal(two.length, 5);
+  assert.equal(two.every((game) => game.table !== null), true);
+});
+
+test('a single late player takes on whoever has the bye, or takes the bye', async () => {
+  const session = await login();
+  const id = await createEvent(session, { bye_vp: '50' });
+  await publish(session, id);
+  for (const name of ['Ada', 'Bo', 'Cy']) await addByHand(session, id, name);
+  await post(`/admin/events/${id}/rounds`, {}, session);
+  const [game, bye] = await roundGames();
+  assert.match(bye.game, / bye$/);
+  assert.deepEqual(bye.scores, [50, null]);
+  const resting = bye.game.replace(' bye', '');
+
+  // With a bye in the round, the late player gets a real game against that player.
+  await addByHand(session, id, 'Zed');
+  await post(`/admin/events/${id}/rounds/late`, {}, session);
+  assert.deepEqual(await roundGames(), [
+    game,
+    { table: 2, game: [resting, 'Zed'].sort().join(' v '), scores: [null, null] },
+  ]);
+
+  // With no bye in the round, the next late player gets one.
+  await addByHand(session, id, 'Yan');
+  await post(`/admin/events/${id}/rounds/late`, {}, session);
+  assert.deepEqual((await roundGames())[2], { table: null, game: 'Yan bye', scores: [50, null] });
+});
+
+test('late players wait until a live draw is over', async () => {
+  const session = await login();
+  const { id } = await eventWithPlayers(session, ['Ada', 'Bo', 'Cy', 'Di']);
+  await draw(session, id, 'start');
+  await draw(session, id, 'next');
+  await addByHand(session, id, 'Ivy');
+  await addByHand(session, id, 'Jon');
+
+  assert.match(await (await get(`/admin/events/${id}`, session)).text(), /Finish the live draw first/);
+  await post(`/admin/events/${id}/rounds/late`, {}, session);
+  assert.equal((await roundGames()).length, 2);
+
+  await draw(session, id, 'all');
+  await post(`/admin/events/${id}/rounds/late`, {}, session);
+  assert.deepEqual((await roundGames())[2], { table: 3, game: 'Ivy v Jon', scores: [null, null] });
+});
+
+test('only the organiser can add late players to a round', async () => {
+  const session = await login();
+  const id = await createEvent(session);
+  await publish(session, id);
+  for (const name of ['Ada', 'Bo']) await addByHand(session, id, name);
+  await post(`/admin/events/${id}/rounds`, {}, session);
+  await addByHand(session, id, 'Ivy');
+  await addByHand(session, id, 'Jon');
+  await post(`/admin/events/${id}/rounds/late`, {});
+  assert.equal((await roundGames()).length, 1);
+});
+
 test('pressing the pair button twice at once creates one round, not two', async () => {
   const session = await login();
   const id = await createEvent(session);

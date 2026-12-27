@@ -3,9 +3,11 @@ import type { Db, Queryable } from './db.ts';
 import { pairRound } from './domain/pairing.ts';
 import { computeStandings, isReported, type Game, type Standing } from './domain/standings.ts';
 import {
+  addMatches,
   addPlayer,
   countPlayers,
   createRound,
+  fillBye,
   listMatches,
   listPlayers,
   listRounds,
@@ -237,6 +239,68 @@ export function startNextRound(
     await createRound(tx, event.id, number, pairings, event.bye_vp, liveDraw);
     if (number === 1) await setEventFlag(tx, event.id, 'registration_open', false);
     return { ok: true, round: number };
+  });
+}
+
+/**
+ * Registered players with no game in the round being played: people the
+ * organiser added (or brought back) after it was paired.
+ */
+export function lateArrivals(state: EventState): PlayerRow[] {
+  const round = state.rounds.at(-1);
+  if (!round || state.event.finished) return [];
+  const seated = new Set<number>();
+  for (const match of state.matches) {
+    if (match.round_id !== round.id) continue;
+    seated.add(match.player1_id);
+    if (match.player2_id !== null) seated.add(match.player2_id);
+  }
+  return state.players.filter((player) => player.status === 'registered' && !seated.has(player.id));
+}
+
+export type SeatLateResult = { ok: true; round: number; games: string[] } | { ok: false; error: string };
+
+/**
+ * Gives late arrivals a game in the round being played, without touching the
+ * games already drawn. They are paired with each other at new tables. If one
+ * is left over they play whoever has the bye, or take the bye if nobody has.
+ */
+export function seatLateArrivals(db: Db, eventId: number, rng?: () => number): Promise<SeatLateResult> {
+  return db.transaction(async (tx): Promise<SeatLateResult> => {
+    const event = await lockEvent(tx, eventId);
+    if (!event) return { ok: false, error: 'This event no longer exists.' };
+    const state = await loadEventState(tx, event);
+    const round = state.rounds.at(-1);
+    if (event.finished) return { ok: false, error: 'This event is marked as finished.' };
+    if (!round) return { ok: false, error: 'No round has been paired yet.' };
+    if (round.draw_revealed !== null) {
+      return { ok: false, error: 'Finish the live draw first, then add the late players.' };
+    }
+    const late = lateArrivals(state);
+    if (late.length === 0) return { ok: false, error: `Everyone already has a game in round ${round.number}.` };
+
+    const name = (id: number) => state.playersById.get(id)?.name ?? 'Unknown';
+    const roundMatches = state.matches.filter((match) => match.round_id === round.id);
+    const table = Math.max(0, ...roundMatches.map((match) => match.table_number ?? 0)) + 1;
+    const games: string[] = [];
+
+    const pairings = pairRound(late.map((player) => player.id), state.matches.map(toGame), rng, event.pairing_mode);
+    const leftOver = pairings.find((pairing) => pairing.p2 === null);
+    const waiting = roundMatches.find((match) => match.player2_id === null);
+    const toAdd = pairings.filter((pairing) => pairing.p2 !== null);
+    for (const pairing of toAdd) games.push(`${name(pairing.p1)} v ${name(pairing.p2!)} at table ${table + games.length}`);
+
+    if (leftOver && waiting) {
+      // Two people without an opponent make a game.
+      const at = table + toAdd.length;
+      await fillBye(tx, waiting.id, leftOver.p1, at);
+      games.push(`${name(waiting.player1_id)} v ${name(leftOver.p1)} at table ${at}`);
+    } else if (leftOver) {
+      toAdd.push(leftOver);
+      games.push(`${name(leftOver.p1)} has the bye`);
+    }
+    await addMatches(tx, round.id, toAdd, event.bye_vp, table);
+    return { ok: true, round: round.number, games };
   });
 }
 

@@ -53,6 +53,7 @@ import {
   loadEventState,
   nextRoundBlocker,
   registerPlayer,
+  seatLateArrivals,
   startNextRound,
 } from './tournament.ts';
 import { drawPage } from './views/draw.ts';
@@ -594,6 +595,15 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
     } else {
       flash(c, 'ok', `Round ${number} results saved (${saved} of ${matches.length} games reported).`);
     }
+    return c.redirect(`/admin/events/${event.id}#rounds-heading`, 303);
+  });
+
+  app.post('/admin/events/:id{[0-9]+}/rounds/late', async (c) => {
+    const event = await adminEvent(c);
+    if (!event) return notFound(c);
+    const result = await seatLateArrivals(db, event.id);
+    if (result.ok) flash(c, 'ok', `Added to round ${result.round}: ${result.games.join('; ')}.`);
+    else flash(c, 'error', result.error);
     return c.redirect(`/admin/events/${event.id}#rounds-heading`, 303);
   });
 

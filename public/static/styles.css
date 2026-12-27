@@ -251,6 +251,9 @@ abbr[title] { text-decoration: underline dotted; cursor: help; }
 
 .button--big { padding: 0.8rem 1.75rem; font-size: 1.15rem; }
 .round__note { margin: 0; padding: 0 1rem 0.9rem; color: var(--muted); }
+.late { margin: 0 1rem 1rem; padding: 0.85rem 1rem; border: 1px solid var(--accent); border-radius: var(--radius); background: #2a2110; }
+.late p { margin: 0 0 0.6rem; }
+.late .actions { margin: 0; }
 .your-match { margin-bottom: 1.5rem; max-width: 46rem; border-color: var(--accent); }
 .your-match h2 { margin-top: 0; }
 

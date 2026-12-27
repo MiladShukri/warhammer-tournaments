@@ -341,12 +341,26 @@ export async function createRound(
     `INSERT INTO ${ROUNDS} (event_id, number, draw_revealed) VALUES ($1, $2, $3) RETURNING id`,
     [eventId, number, liveDraw && pairings.length > 0 ? 0 : null],
   );
+  await addMatches(tx, round.id, pairings, byeVp, 1);
+}
+
+/**
+ * Adds games to a round, numbering their tables from `firstTable`. Byes are
+ * scored straight away as a win worth `byeVp` and have no table.
+ */
+export async function addMatches(
+  tx: Queryable,
+  roundId: number,
+  pairings: Pairing[],
+  byeVp: number,
+  firstTable: number,
+): Promise<void> {
   if (pairings.length === 0) return;
 
-  // One statement for the whole round keeps it to a single trip to the database.
+  // One statement for the lot keeps it to a single trip to the database.
   const values: string[] = [];
-  const params: unknown[] = [round.id];
-  let table = 1;
+  const params: unknown[] = [roundId];
+  let table = firstTable;
   for (const pairing of pairings) {
     const bye = pairing.p2 === null;
     params.push(bye ? null : table++, pairing.p1, pairing.p2, bye ? byeVp : null);
@@ -357,6 +371,15 @@ export async function createRound(
     `INSERT INTO ${MATCHES} (round_id, table_number, player1_id, player2_id, p1_vp)
      VALUES ${values.join(', ')}`,
     params,
+  );
+}
+
+/** Turns a bye into a real game against `opponentId`, clearing the bye's automatic score. */
+export async function fillBye(q: Queryable, matchId: number, opponentId: number, table: number): Promise<void> {
+  await q.query(
+    `UPDATE ${MATCHES} SET player2_id = $2, table_number = $3, p1_vp = NULL, p2_vp = NULL
+     WHERE id = $1 AND player2_id IS NULL`,
+    [matchId, opponentId, table],
   );
 }
 

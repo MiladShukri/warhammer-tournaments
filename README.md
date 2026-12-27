@@ -23,7 +23,8 @@ it needs no database setup at all.
 **For the organiser**
 
 - Create events and keep them as drafts until you publish
-- Open and close registration, add late players, mark check-in and payment
+- Open and close registration, add late players (and give them a game in the
+  round being played), mark check-in and payment
 - One-click pairing for each round, Swiss or a random draw, with byes for odd numbers
 - Or run the draw live: names tumble in a bowl and you reveal one match at a time
 - Enter victory points per game; wins, draws, losses and tiebreakers are worked out for you

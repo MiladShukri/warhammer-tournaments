@@ -1,7 +1,7 @@
 import { isReported } from '../domain/standings.ts';
 import { GAME_SYSTEMS } from '../games.ts';
-import type { EventFlag, EventRow, MatchRow, PlayerInput, PlayerRow, PlayerStatus } from '../repo.ts';
-import { nextRoundBlocker, toGame, type EventState } from '../tournament.ts';
+import type { EventFlag, EventRow, MatchRow, PlayerInput, PlayerRow, PlayerStatus, RoundRow } from '../repo.ts';
+import { lateArrivals, nextRoundBlocker, toGame, type EventState } from '../tournament.ts';
 import { html, type HtmlValue, type SafeHtml } from './html.ts';
 import { formatDateRange, inputField, selectField, textareaField } from './layout.ts';
 import {
@@ -199,10 +199,27 @@ function resultInputs(state: EventState, match: MatchRow): SafeHtml {
   </tr>`;
 }
 
+/** Shown in the round being played when someone registered has no game in it. */
+function lateArrivalsPanel(event: EventRow, round: RoundRow, late: PlayerRow[]): SafeHtml {
+  const names = late.map((player) => player.name);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+  const plural = late.length > 1;
+  return html`<div class="late">
+    <p><strong>${list}</strong> ${plural ? 'have' : 'has'} no game in round ${round.number}, having joined after it was paired.</p>
+    ${round.draw_revealed !== null
+      ? html`<p class="muted small">Finish the live draw first, then you can add ${plural ? 'them' : 'this player'} to the round.</p>`
+      : html`<form class="actions" method="post" action="/admin/events/${event.id}/rounds/late">
+          <button class="button button--primary" type="submit">Add ${plural ? 'them' : names[0]} to round ${round.number}</button>
+          <span class="muted small">Late players are paired with each other at new tables. If one is left over they play whoever has the bye, or take the bye. Games already drawn are not changed.</span>
+        </form>`}
+  </div>`;
+}
+
 function roundsSection(state: EventState): SafeHtml {
   const { event, rounds, matches } = state;
   const blocker = nextRoundBlocker(state);
   const next = rounds.length + 1;
+  const late = lateArrivals(state);
 
   return html`<section aria-labelledby="rounds-heading">
     <h2 id="rounds-heading">Rounds</h2>
@@ -224,6 +241,7 @@ function roundsSection(state: EventState): SafeHtml {
         ${round.draw_revealed !== null
           ? html`<p class="round__note">Players can only see the matches you have revealed so far. <a href="/admin/events/${event.id}/draw">Continue the live draw</a>, or enter a result to show them all.</p>`
           : ''}
+        ${isLast && late.length > 0 ? lateArrivalsPanel(event, round, late) : ''}
         <form method="post" action="/admin/events/${event.id}/rounds/${round.number}/results">
           <div class="table-scroll"><table class="pairings">
             <thead><tr>
