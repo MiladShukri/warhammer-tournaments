@@ -7,6 +7,8 @@ import {
   addPlayer,
   countPlayers,
   createRound,
+  deleteMatches,
+  deletePlayer,
   fillBye,
   listMatches,
   listPlayers,
@@ -301,6 +303,65 @@ export function seatLateArrivals(db: Db, eventId: number, rng?: () => number): P
     }
     await addMatches(tx, round.id, toAdd, event.bye_vp, table);
     return { ok: true, round: round.number, games };
+  });
+}
+
+/**
+ * Why a player cannot be deleted outright, or null when they can. Someone
+ * with a result on the board has to be dropped instead, so the people they
+ * played keep their scores. A game that has not been played yet, in the
+ * round under way, does not count: it is removed along with the player.
+ */
+export function deleteBlocker(state: EventState, playerId: number): string | null {
+  const round = state.rounds.at(-1);
+  for (const match of gamesOf(state, playerId)) {
+    const bye = match.player2_id === null;
+    if (!round || match.round_id !== round.id) return 'has played in an earlier round, so can only be dropped';
+    if (!bye && isReported(toGame(match))) {
+      return `has a round ${round.number} result. Clear the scores for that game first, or drop the player instead`;
+    }
+    if (round.draw_revealed !== null) return 'is in the live draw. Finish the draw first';
+  }
+  return null;
+}
+
+function gamesOf(state: EventState, playerId: number): MatchRow[] {
+  return state.matches.filter((match) => match.player1_id === playerId || match.player2_id === playerId);
+}
+
+export type RemovePlayerResult = { ok: true; message: string } | { ok: false; error: string };
+
+/**
+ * Deletes a player, along with any game of theirs that has not been played
+ * yet. Their opponent in such a game is left without one for the round, and
+ * shows up as a late arrival so the organiser can give them a new game.
+ */
+export function removePlayer(db: Db, eventId: number, playerId: number): Promise<RemovePlayerResult> {
+  return db.transaction(async (tx): Promise<RemovePlayerResult> => {
+    const event = await lockEvent(tx, eventId);
+    if (!event) return { ok: false, error: 'This event no longer exists.' };
+    const state = await loadEventState(tx, event);
+    const player = state.playersById.get(playerId);
+    if (!player) return { ok: false, error: 'That player has already been deleted.' };
+    const blocker = deleteBlocker(state, playerId);
+    if (blocker) return { ok: false, error: `${player.name} ${blocker}.` };
+
+    const games = gamesOf(state, playerId);
+    await deleteMatches(tx, games.map((match) => match.id));
+    if (!(await deletePlayer(tx, playerId))) return { ok: false, error: `${player.name} could not be deleted.` };
+
+    const round = state.rounds.at(-1);
+    const opponents = games
+      .map((match) => (match.player1_id === playerId ? match.player2_id : match.player1_id))
+      .filter((id): id is number => id !== null)
+      .map((id) => state.playersById.get(id)?.name ?? 'Their opponent');
+    let message = `${player.name} was deleted.`;
+    if (round && opponents.length > 0) {
+      message += ` Their unplayed round ${round.number} game was removed, so ${opponents.join(' and ')} now ${
+        opponents.length > 1 ? 'have' : 'has'
+      } no game in that round.`;
+    }
+    return { ok: true, message };
   });
 }
 

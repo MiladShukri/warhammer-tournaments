@@ -1,7 +1,7 @@
 import { isReported } from '../domain/standings.ts';
 import { GAME_SYSTEMS } from '../games.ts';
 import type { EventFlag, EventRow, MatchRow, PlayerInput, PlayerRow, PlayerStatus, RoundRow } from '../repo.ts';
-import { lateArrivals, nextRoundBlocker, toGame, type EventState } from '../tournament.ts';
+import { deleteBlocker, lateArrivals, nextRoundBlocker, toGame, type EventState } from '../tournament.ts';
 import { html, type HtmlValue, type SafeHtml } from './html.ts';
 import { formatDateRange, inputField, selectField, textareaField } from './layout.ts';
 import {
@@ -333,9 +333,12 @@ function playersSection(state: EventState, addValues: PlayerInput, addErrors: Fo
               if (player.status === 'registered') actions.push(playerAction(event, player, 'drop', 'Drop'));
               if (player.status === 'dropped') actions.push(playerAction(event, player, 'reinstate', 'Reinstate'));
               if (player.status === 'waitlist') actions.push(playerAction(event, player, 'reinstate', 'Give a place'));
-              if (!hasPlayed.has(player.id)) {
+              if (deleteBlocker(state, player.id) === null) {
+                const unplayed = hasPlayed.has(player.id)
+                  ? ` Their round ${state.rounds.length} game has not been played and will be removed too.`
+                  : '';
                 actions.push(
-                  playerAction(event, player, 'delete', 'Delete', `Delete ${player.name} from this event?`),
+                  playerAction(event, player, 'delete', 'Delete', `Delete ${player.name} from this event?${unplayed}`),
                 );
               }
               return html`<tr${player.status === 'dropped' ? html` class="is-dropped"` : ''}>

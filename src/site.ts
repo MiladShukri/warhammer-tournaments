@@ -18,7 +18,6 @@ import {
   addPlayer,
   createEvent,
   deleteEvent,
-  deletePlayer,
   deleteRound,
   EVENT_FLAGS,
   getEvent,
@@ -53,6 +52,7 @@ import {
   loadEventState,
   nextRoundBlocker,
   registerPlayer,
+  removePlayer,
   seatLateArrivals,
   startNextRound,
 } from './tournament.ts';
@@ -744,9 +744,12 @@ export function createApp(db: Db, config: Config, extras: HostExtras = {}): Hono
         flash(c, 'ok', `${player.name} is registered.`);
         break;
       case 'delete':
-        if (await deletePlayer(db, player.id)) flash(c, 'ok', `${player.name} was deleted.`);
-        else flash(c, 'error', `${player.name} has already been paired, so they can only be dropped.`);
+      {
+        const result = await removePlayer(db, event.id, player.id);
+        if (result.ok) flash(c, 'ok', result.message);
+        else flash(c, 'error', result.error);
         break;
+      }
       default:
         return c.text('Unknown action.', 400);
     }

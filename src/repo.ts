@@ -374,6 +374,12 @@ export async function addMatches(
   );
 }
 
+/** Removes games from a round. */
+export async function deleteMatches(q: Queryable, matchIds: number[]): Promise<void> {
+  if (matchIds.length === 0) return;
+  await q.query(`DELETE FROM ${MATCHES} WHERE id = ANY($1::int[])`, [matchIds]);
+}
+
 /** Turns a bye into a real game against `opponentId`, clearing the bye's automatic score. */
 export async function fillBye(q: Queryable, matchId: number, opponentId: number, table: number): Promise<void> {
   await q.query(

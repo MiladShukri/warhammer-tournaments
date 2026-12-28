@@ -662,6 +662,86 @@ test('only the organiser can add late players to a round', async () => {
   assert.equal((await roundGames()).length, 1);
 });
 
+/** Presses Delete for a player and returns the organiser page that follows, message included. */
+const removeByName = async (session: string, id: number, name: string): Promise<string> => {
+  const player = (await listPlayers(db, id)).find((p) => p.name === name)!;
+  const response = await post(`/admin/events/${id}/players/${player.id}/action`, { action: 'delete' }, session);
+  const message = response.headers.getSetCookie().map((cookie) => cookie.split(';')[0]).join('; ');
+  return (await get(`/admin/events/${id}`, `${session}; ${message}`)).text();
+};
+
+test('late players can be taken out again before their game is played', async () => {
+  const session = await login();
+  const id = await createEvent(session);
+  await publish(session, id);
+  for (const name of ['Ada', 'Bo', 'Cy', 'Di']) await addByHand(session, id, name);
+  await post(`/admin/events/${id}/rounds`, {}, session);
+  const drawn = await roundGames();
+  await addByHand(session, id, 'Ivy');
+  await addByHand(session, id, 'Jon');
+  await post(`/admin/events/${id}/rounds/late`, {}, session);
+  assert.equal((await roundGames()).length, 3);
+
+  // Removing one takes their unplayed game with them and leaves the other without one.
+  const page = await removeByName(session, id, 'Ivy');
+  assert.deepEqual(await roundGames(), drawn);
+  assert.deepEqual(await playerNames(id), ['Ada', 'Bo', 'Cy', 'Di', 'Jon']);
+  assert.match(page, /Ivy was deleted\. Their unplayed round 1 game was removed, so Jon now has no game/);
+  assert.match(page, /<strong>Jon<\/strong> has no game in round 1/);
+
+  await removeByName(session, id, 'Jon');
+  assert.deepEqual(await playerNames(id), ['Ada', 'Bo', 'Cy', 'Di']);
+  assert.deepEqual(await roundGames(), drawn, 'the original games are exactly as they were');
+  assert.doesNotMatch(await (await get(`/admin/events/${id}`, session)).text(), /rounds\/late/);
+
+  // The event carries on as if they had never joined.
+  const state = await loadEventState(db, await event());
+  const scores: Record<string, string> = {};
+  for (const match of state.matches) Object.assign(scores, { [`m${match.id}_p1`]: '60', [`m${match.id}_p2`]: '40' });
+  await post(`/admin/events/${id}/rounds/1/results`, scores, session);
+  await post(`/admin/events/${id}/rounds`, {}, session);
+  assert.equal((await roundGames()).length, 2);
+  assert.equal((await loadEventState(db, await event())).standings.length, 4);
+});
+
+test('a player with a result on the board cannot be deleted, only dropped', async () => {
+  const session = await login();
+  const id = await createEvent(session);
+  await publish(session, id);
+  for (const name of ['Ada', 'Bo']) await addByHand(session, id, name);
+  await post(`/admin/events/${id}/rounds`, {}, session);
+  const [match] = (await loadEventState(db, await event())).matches;
+  await post(`/admin/events/${id}/rounds/1/results`, { [`m${match.id}_p1`]: '60', [`m${match.id}_p2`]: '40' }, session);
+
+  let page = await (await get(`/admin/events/${id}`, session)).text();
+  assert.doesNotMatch(page, /name="action" value="delete"/);
+  assert.match(await removeByName(session, id, 'Ada'), /Ada has a round 1 result/);
+  assert.deepEqual(await playerNames(id), ['Ada', 'Bo']);
+  assert.equal((await roundGames()).length, 1);
+
+  // Clearing the scores makes it an unplayed game again.
+  await post(`/admin/events/${id}/rounds/1/results`, { [`m${match.id}_p1`]: '', [`m${match.id}_p2`]: '' }, session);
+  page = await (await get(`/admin/events/${id}`, session)).text();
+  assert.match(page, /name="action" value="delete"/);
+
+  // Games from earlier rounds always stay.
+  await post(`/admin/events/${id}/rounds/1/results`, { [`m${match.id}_p1`]: '60', [`m${match.id}_p2`]: '40' }, session);
+  await post(`/admin/events/${id}/rounds`, {}, session);
+  assert.equal((await loadEventState(db, await event())).rounds.length, 2);
+  assert.match(await removeByName(session, id, 'Bo'), /Bo has played in an earlier round, so can only be dropped\./);
+  assert.deepEqual(await playerNames(id), ['Ada', 'Bo']);
+  assert.equal((await loadEventState(db, await event())).matches.length, 2);
+});
+
+test('players in a live draw cannot be deleted until it is over', async () => {
+  const session = await login();
+  const { id } = await eventWithPlayers(session, ['Ada', 'Bo', 'Cy', 'Di']);
+  await draw(session, id, 'start');
+  assert.match(await removeByName(session, id, 'Ada'), /Ada is in the live draw\. Finish the draw first\./);
+  assert.equal((await playerNames(id)).length, 4);
+  assert.equal((await roundGames()).length, 2);
+});
+
 test('pressing the pair button twice at once creates one round, not two', async () => {
   const session = await login();
   const id = await createEvent(session);
